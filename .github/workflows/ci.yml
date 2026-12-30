@@ -40,4 +40,4 @@ jobs:
         with:
           tool: cargo-about@0.8.2
       - name: THIRD_PARTY_LICENSES is up to date
-        run: licenses/generate.sh && git diff --exit-code --stat THIRD_PARTY_LICENSES
+        run: licenses/generate.sh && git diff --exit-code THIRD_PARTY_LICENSES

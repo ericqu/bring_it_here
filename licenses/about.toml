@@ -20,3 +20,19 @@ accepted = [
     "Unlicense",
     "Zlib",
 ]
+
+# These libraries contain more than one file of the same kind of license, and which one is
+# found first depends on the computer. So the right one is named here.
+[markup5ever_rcdom.clarify]
+license = "MIT"
+
+[[markup5ever_rcdom.clarify.files]]
+path = "LICENSE-MIT"
+checksum = "86dd7f026f916daf7511e39951ad8ea8cf55a8db67ae64060dacf829761c18f3"
+
+[miniz_oxide.clarify]
+license = "MIT"
+
+[[miniz_oxide.clarify.files]]
+path = "LICENSE-MIT.md"
+checksum = "799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d"
