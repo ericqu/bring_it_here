@@ -159,6 +159,7 @@ Several of these rules come from bugs reported against the Rust `cp` and `mv` of
 `⌘,` opens a settings screen in the style of VS Code, inside the overlay: categories on the left, a search field, and a control for each setting. Items already chosen are kept. `Esc`, `⌘,` or *Done* returns to the list.
 
 - Each change applies and is saved at once.
+- The *About* page shows the version, the credits and links to the help and the source. `bring --licenses` prints the licenses of everything the program contains.
 - Keys are changed by clicking the binding and pressing the new key.
 - A change that makes no sense, such as a key already in use, is refused with the reason.
 
@@ -228,10 +229,13 @@ Launch-per-invocation is therefore viable. The Spotlight calls must run in the b
 
 ## 8. Distribution
 
-Mainly for personal use:
+- **Homebrew:** a formula in the personal tap `ericqu/homebrew-tap`, which builds from the source of a release.
+- **Cargo:** `cargo install --locked --git https://github.com/ericqu/bring_it_here`.
+- There is no prebuilt app. Shipping one would need signing and notarization.
 
-- **Now:** `cargo install --path .`
-- **If shared later:** a Homebrew formula in a personal tap that builds from source. Signing and notarization only become necessary when shipping a prebuilt app.
+A built program must come with the notices of its libraries. `licenses/generate.sh` collects them in `THIRD_PARTY_LICENSES`, which is part of the program. It is read only when asked for, so it adds nothing to the launch. CI fails if the list is out of date.
+
+The help is `docs/index.html`, published with GitHub Pages.
 
 ---
 

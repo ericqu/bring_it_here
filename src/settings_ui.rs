@@ -1,5 +1,6 @@
 //! The settings screen: categories on the left, searchable, saved as you change them.
 
+use crate::about;
 use crate::settings::{FONT_SIZES, MAX_DAYS, Settings, Store, key_label, key_name};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -437,8 +438,55 @@ impl SettingsPanel {
                     ),
                 ],
             ),
+            page("About", vec![SettingItem::render(|_, _, cx| about_page(cx)).keywords(["about version licenses credits help"])])
+                .resettable(false),
         ]
     }
+}
+
+fn about_page(cx: &App) -> impl IntoElement + use<> {
+    let muted = cx.theme().muted_foreground;
+    let link = |id: &'static str, label: &'static str, url: &'static str| {
+        Button::new(id).small().label(label).on_click(move |_, _, cx| cx.open_url(url))
+    };
+    let credits = about::CREDITS.iter().map(|(name, role, url)| {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(Button::new(*name).small().link().label(*name).on_click(|_, _, cx| cx.open_url(url)))
+            .child(div().text_color(muted).child(*role))
+    });
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .text_sm()
+        .child(
+            div()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("bring_it_here {}", about::VERSION)))
+                .child(div().text_color(muted).child(format!("{}. MIT License.", about::COPYRIGHT))),
+        )
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(link("about-help", "Help", about::HELP))
+                .child(link("about-source", "Source code", about::REPOSITORY)),
+        )
+        .child(div().child("Built with").children(credits).child(
+            div().text_color(muted).child("and many smaller libraries. Their licenses are in one list."),
+        ))
+        .child(div().flex().child(Button::new("about-licenses").small().label("Show licenses").on_click(|_, _, cx| {
+            let opened = cx.background_executor().spawn(async { about::open_licenses() });
+            cx.spawn(async move |cx| {
+                if opened.await.is_err() {
+                    cx.update(|cx| cx.open_url(concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/THIRD_PARTY_LICENSES")));
+                }
+            })
+            .detach();
+        })))
 }
 
 impl Render for SettingsPanel {

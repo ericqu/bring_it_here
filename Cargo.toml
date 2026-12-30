@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Pull recent files and folders to where you are"
 license = "MIT"
+homepage = "https://ericqu.github.io/bring_it_here/"
 repository = "https://github.com/ericqu/bring_it_here"
 publish = false
 

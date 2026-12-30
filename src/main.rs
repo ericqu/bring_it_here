@@ -1,4 +1,4 @@
-use bring_it_here::front;
+use bring_it_here::{about, front};
 use bring_it_here::ops::{Operator, undo_preview, undo_report};
 use bring_it_here::recent;
 use bring_it_here::settings::{self, Store};
@@ -7,13 +7,13 @@ use bring_it_here::{tui, ui};
 use clap::Parser;
 use gpui_kit::{App, AppContext, AsyncApp, PathPromptOptions, TaskExt};
 use std::cell::Cell;
-use std::io::{IsTerminal, stdin, stdout};
+use std::io::{IsTerminal, Write, stdin, stdout};
 use std::path::PathBuf;
 use std::rc::Rc;
 
 /// Pull recent files and folders to where you are.
 #[derive(Parser)]
-#[command(name = "bring", version)]
+#[command(name = "bring", version, after_help = concat!("Help: ", env!("CARGO_PKG_HOMEPAGE")))]
 struct Args {
     /// Where to bring the items. Defaults to the current directory.
     destination: Option<PathBuf>,
@@ -32,10 +32,18 @@ struct Args {
     /// Undo what was brought last, without opening the window.
     #[arg(long, conflicts_with_all = ["destination", "front_app", "tui"])]
     undo: bool,
+    /// Print the licenses of bring and of the software it is built with.
+    #[arg(long, exclusive = true)]
+    licenses: bool,
 }
 
 fn main() {
     let args = Args::parse();
+    if args.licenses {
+        // Fails when the reader has seen enough, as in `bring --licenses | head`.
+        let _ = stdout().write_all(about::licenses().as_bytes());
+        return;
+    }
     let runner = Runner { operator: Operator::default(), for_real: !args.dry_run };
     if args.undo {
         return undo(&runner);

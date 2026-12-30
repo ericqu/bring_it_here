@@ -1,5 +1,6 @@
 //! The parts of `bring`, shared by the command and its snapshot example.
 
+pub mod about;
 pub mod front;
 pub mod ops;
 pub mod plan;

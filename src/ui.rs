@@ -61,6 +61,8 @@ pub fn window_options(wanted: (f32, f32), cx: &App) -> WindowOptions {
     }
 }
 
+type OnDone = Rc<dyn Fn(Outcome, &mut App)>;
+
 pub struct Overlay {
     session: Session,
     store: Entity<Store>,
@@ -78,7 +80,7 @@ pub struct Overlay {
     query: Entity<InputState>,
     list_focus: FocusHandle,
     scroll: UniformListScrollHandle,
-    on_done: Rc<dyn Fn(Outcome, &mut App)>,
+    on_done: OnDone,
     _subscriptions: Vec<Subscription>,
 }
 

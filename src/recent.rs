@@ -191,7 +191,7 @@ fn date_added(path: &Path) -> Option<i64> {
     }
 }
 
-fn cache_file(name: &str) -> PathBuf {
+pub fn cache_file(name: &str) -> PathBuf {
     home().join("Library/Caches/bring_it_here").join(name)
 }
 
