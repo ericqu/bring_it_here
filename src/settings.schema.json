@@ -1,0 +1,29 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "bring settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "defaultVerb": { "enum": ["copy", "move"], "default": "copy", "description": "What happens to a chosen item." },
+    "recency": { "enum": ["dateAdded", "dateModified", "dateCreated"], "default": "dateAdded", "description": "The order of the list." },
+    "onCollision": { "enum": ["rename", "skip"], "default": "rename", "description": "What to do if the name is already taken." },
+    "confirmDestinations": { "type": "array", "items": { "type": "string" }, "default": ["~/Desktop"], "description": "Bringing items to these folders takes a second Enter." },
+    "browserFolder": { "type": "string", "default": "~/Downloads", "description": "Where to bring items when the hotkey is pressed in a web browser." },
+    "terminalInterface": { "type": "boolean", "default": false, "description": "Stay in the terminal when launched from one, instead of opening the window." },
+    "search.days": { "type": "integer", "minimum": 1, "default": 30, "description": "How many days back to look." },
+    "search.externalDrives": { "type": "boolean", "default": true, "description": "Also look on connected external drives." },
+    "search.exclude": { "type": "array", "items": { "type": "string" }, "default": ["~/Library", "node_modules", "target"], "description": "Folders to leave out: a path, or a name to leave out everywhere." },
+    "fontFamily": { "type": "string", "default": "system", "description": "An installed font family, or \"system\" for SF Pro." },
+    "fontSize": { "type": "number", "minimum": 10, "maximum": 20, "default": 13, "description": "The size of file names. The rest of the text follows." },
+    "keybindings": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A single key: a character, \"space\", \"delete\", or a modifier tapped alone.",
+      "properties": {
+        "choose": { "type": "string", "default": "space", "description": "Choose an item, or take it back out." },
+        "toggleVerb": { "type": "string", "default": "shift", "description": "Switch an item between Copy and Move." }
+      }
+    }
+  }
+}

@@ -1,0 +1,36 @@
+[package]
+name = "bring_it_here"
+version = "0.1.0"
+edition = "2024"
+description = "Pull recent files and folders to where you are"
+license = "MIT"
+repository = "https://github.com/ericqu/bring_it_here"
+publish = false
+
+[[bin]]
+name = "bring"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+gpui-kit = "1.1.0"
+jsonc-parser = { version = "0.34", features = ["cst", "serde"] }
+libc = "0.2"
+nucleo-matcher = "0.3"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSError", "NSFileManager", "NSString", "NSURL"] }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tui-input = { version = "0.15", default-features = false }
+unicode-width = "0.2"
+
+[dev-dependencies]
+gpui-kit = { version = "1.1.0", features = ["test-support"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+tempfile = "3"
+
+# Keep our own code quick to compile while dependencies stay fast at run time.
+[profile.dev.package."*"]
+opt-level = 1
+debug = false

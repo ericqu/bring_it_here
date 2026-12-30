@@ -1,0 +1,46 @@
+// Settings for bring. Change them here, or with ⌘, in the overlay.
+// Delete a line to go back to its default.
+{
+  "$schema": "./settings.schema.json",
+
+  // What happens to a chosen item: "copy" or "move".
+  "defaultVerb": "copy",
+
+  // The order of the list: "dateAdded", "dateModified" or "dateCreated".
+  "recency": "dateAdded",
+
+  // If the name is already taken: "rename" (adds a number) or "skip".
+  "onCollision": "rename",
+
+  // Bringing items to these folders takes a second Enter.
+  "confirmDestinations": ["~/Desktop"],
+
+  // Where to bring items when the hotkey is pressed in a web browser.
+  "browserFolder": "~/Downloads",
+
+  // Stay in the terminal when launched from one, instead of opening the window.
+  "terminalInterface": false,
+
+  // How many days back to look.
+  "search.days": 30,
+
+  // Also look on connected external drives.
+  "search.externalDrives": true,
+
+  // Folders to leave out: a path, or a name to leave out everywhere.
+  // Hidden files and folders are always left out.
+  "search.exclude": ["~/Library", "node_modules", "target"],
+
+  // "system" is SF Pro. Any installed font family works.
+  "fontFamily": "system",
+
+  // The size of file names, from 10 to 20. The rest of the text follows.
+  "fontSize": 13,
+
+  // A single key: a character, "space", "delete", or a modifier tapped alone
+  // ("shift", "option", "ctrl", "cmd"). They apply in the list and the tray.
+  "keybindings": {
+    "choose": "space",
+    "toggleVerb": "shift"
+  }
+}
