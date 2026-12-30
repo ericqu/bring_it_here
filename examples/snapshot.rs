@@ -31,21 +31,22 @@ fn main() {
     std::fs::create_dir(&here).unwrap();
     std::fs::write(here.join("Invoice March.pdf"), "x").unwrap();
     let now = Clock::read().now;
-    let names = [
-        "Invoice March.pdf", "Screenshot 14.02.png", "contract-final-signed-with-a-very-long-name-that-must-be-cut.pdf",
-        "photos", "budget.xlsx", "notes.md", "demo.mov", "logo.svg", "archive.zip", "Tool.app", "readme.txt",
+    let files = [
+        ("Invoice March.pdf", 41_000), ("Screenshot 14.02.png", 328_000), ("contract-signed.pdf", 1_100_000),
+        ("photos", 0), ("budget.xlsx", 5_100_000), ("notes.md", 9_000), ("demo.mov", 14_100_000), ("logo.svg", 21_000),
+        ("archive.zip", 29_900_000), ("Tool.app", 0), ("readme.txt", 2_000),
     ];
-    let items: Vec<_> = names
+    let items: Vec<_> = files
         .iter()
         .enumerate()
-        .map(|(ix, name)| {
+        .map(|(ix, (name, size))| {
             let path = root.path().join("Downloads").join(name);
             let is_dir = ["photos", "Tool.app"].contains(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             if is_dir { std::fs::create_dir(&path).unwrap() } else { std::fs::write(&path, "x").unwrap() }
             let ix = ix as i64;
             let date = now - 50 * (ix + 1).pow(4);
-            Item { name: name.to_string(), is_dir, size: 41_000 * (ix as u64 + 1).pow(3), added: date, date, path }
+            Item { name: name.to_string(), is_dir, size: *size, added: date, date, path }
         })
         .collect();
     // Works on the sample files only, with a history of its own and no real Trash.

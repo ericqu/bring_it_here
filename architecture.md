@@ -6,7 +6,7 @@ This document records behaviour and decisions. Module layout, crates and exact s
 
 The project is `bring_it_here`; the command is `bring`.
 
-**Status:** a working prototype. It copies and moves for real; `--dry-run` only shows the plan. Items marked *(proposed)* are not agreed yet.
+**Status:** first public version. Items marked *(proposed)* or *(on trial)* may still change, and what is missing is listed in section 9.
 
 ---
 
@@ -47,7 +47,7 @@ A macOS Shortcut with one *Run Shell Script* action, and a keyboard shortcut of 
 ~/.cargo/bin/bring --front-app >/dev/null 2>&1 &
 ```
 
-**Desktop is never a fallback.** Finder reports Desktop when no window is open, so Desktop always needs confirmation: the destination is shown in amber and `Enter` must be pressed twice *(proposed)*.
+**Desktop is never a fallback.** Finder reports Desktop when no window is open, so Desktop always needs confirmation: the destination is shown in amber and `Enter` must be pressed twice.
 
 ---
 
@@ -56,9 +56,9 @@ A macOS Shortcut with one *Run Shell Script* action, and a keyboard shortcut of 
 - **Contents:** files and folders. Bundles such as `.app` count as one item.
 - **Scope:** the home folder and external drives, minus noise (`~/Library`, `.git`, `node_modules`, `target`). The exclusions are configurable.
 - **Order:** most recent first, by **date added** by default. Configurable.
-- **Cache first:** the previous results appear immediately, then the last 2 days, then the last 30 days. Entries that no longer exist are dropped. Until the first key or click the highlight stays on the newest item; after that, new results never move it to another item.
+- **Cache first:** the previous results appear immediately, then the last 2 days, then the last 30 days. Each drive's results appear when it answers. Once the home folder is done, the drives have 15 seconds left. Entries that no longer exist are dropped. Until the first key or click the highlight stays on the newest item; after that, new results never move it to another item.
 - **Left out:** items already in the destination, and folders that contain it.
-- **Unindexed drives:** external drives are often not indexed by Spotlight. They need a bounded direct scan, or a visible "not indexed" notice.
+- **Unindexed drives:** external drives are often not indexed by Spotlight. The list names them when nothing matches. If the startup disk itself cannot be searched, the overlay says so and keeps the previous results. Scanning unindexed drives directly is not done.
 
 ### Search
 
@@ -77,7 +77,9 @@ Filters cover type, size, date and name pattern. `Tab` completes file names, fol
 - The default verb is **Copy**. Configurable.
 - Each tray item shows its own verb. Change it with the mouse or a key.
 - **Name collisions** are highlighted in amber before anything runs. The default is to rename (`file 2.ext`). Configurable.
-- If the tray is empty, `Enter` acts on the highlighted item with the default verb. To be confirmed in use.
+- If the tray is empty, `Enter` acts on the highlighted item with the default verb. A second `Enter` is needed if its name is taken, or if the user has not typed, moved or clicked to get to it: right after opening, the highlight is only on the newest item of the last launch.
+- If nothing at all could be brought, the overlay stays open and says why.
+- The tray cannot be changed while its items are being brought.
 
 ### Keys *(on trial)*
 
@@ -95,10 +97,9 @@ Keys depend on where the focus is, so that `Space` can still be typed in a searc
 | Tray | `Space` | Remove the item |
 | List | `⇧↑` / `⇧↓` | Add several items |
 | List | any letter | Return to search and type it |
-| Any | `Enter` | Bring everything in the tray |
-| Any | `⌘Y` | Quick Look |
+| Any | `Enter` | Bring everything in the tray, or the highlighted item |
 | Any | `⌘Z` | Undo the last operation, if the search field is empty |
-| Any | `⌘,` | Open the settings file |
+| Any | `⌘,` | Open the settings screen |
 | Any | `Esc` | Close without doing anything |
 
 ### In the terminal
@@ -126,12 +127,15 @@ Several of these rules come from bugs reported against the Rust `cp` and `mv` of
 - Never overwrite silently.
 - A copy is made in a hidden `.bring-….partial` folder in the destination, checked, then renamed into place in one step that cannot overwrite. Only the user can open that folder while the copy is being made. If `bring` is killed midway, that folder may remain; it is safe to delete.
 - A move on the same drive is a single rename. A move to another drive copies, compares every byte, waits until the copy is stored, and only then removes the source. If anything fails, the source stays.
-- A move to another drive is refused before anything is copied if the source could not be removed whole: a file locked in Finder, or a read-only folder. Otherwise the source would be left half removed.
+- A move to another drive is refused before anything is copied if the source could not be removed whole: a file locked in Finder, a read-only folder, or an access list that forbids deletion, as on `~/Documents` and `~/Downloads`. Otherwise the source would be left half removed.
 - If the source changes while it is being copied to another drive, or the copy cannot be confirmed as stored, the source is kept and the overlay says so. The item then counts as copied: undo sends the copy to the Trash.
 - Names are checked again at the last moment. One that was taken since the plan was shown is handled like any other collision.
 - A whole drive cannot be brought.
 - Never put a folder inside itself.
-- If a folder and something inside it are both selected, the folder covers both.
+- If a folder and something inside it are both selected, the folder covers both, unless the folder itself is skipped.
+- A renamed item keeps its extension, and so does a bundle such as `Song.logicx`. A name that would get longer than 255 characters loses the end of its stem.
+- If a name cannot be checked, as in a folder that may not be searched, the item fails.
+- Control characters in names are replaced in everything that is printed: they could give orders to the terminal.
 - Moving an item to the folder it is already in does nothing.
 - Folders are compared as folders, not by their paths: `/System/Volumes/Data/Users/…` is the same folder as `/Users/…`.
 - A symlink is brought as a symlink, even one that leads nowhere.
@@ -144,11 +148,12 @@ Several of these rules come from bugs reported against the Rust `cp` and `mv` of
 ### Undo
 
 - Each operation is written to a log on disk, because the app has exited by the time undo is needed.
-- `⌘Z` in the overlay, with an empty search field, says what would be undone; a second `⌘Z` does it. `bring --undo` does it from the command line; `bring --undo --dry-run` only says what it would do.
+- `⌘Z` in the overlay, with an empty search field, says what would be undone; a second `⌘Z` does it. `bring --undo` does it from the command line; `bring --undo --dry-run` only says what it would do. `bring --undo` ends with status 1 if anything was left.
 - Undo goes back one operation at a time.
 - If the log cannot be written, nothing is started.
 - Undoing a move puts the item back. Undoing a copy sends the copy to the Trash.
 - Undo refuses, item by item, if the file has changed or its original place is taken. In the second case, or if a drive is missing, it can be tried again later.
+- An operation that cannot be undone must not block the ones before it. `⌘Z` then offers to drop it from the history, and `bring --forget` does it from the command line. The files stay as they are.
 
 ---
 
@@ -230,7 +235,7 @@ Launch-per-invocation is therefore viable. The Spotlight calls must run in the b
 ## 8. Distribution
 
 - **Homebrew:** a formula in the personal tap `ericqu/homebrew-tap`, which builds from the source of a release.
-- **Cargo:** `cargo install --locked --git https://github.com/ericqu/bring_it_here`.
+- **Cargo:** `cargo install --locked --git https://github.com/ericqu/bring_it_here --tag v0.1.0`. The Rust version it needs is in `Cargo.toml`.
 - There is no prebuilt app. Shipping one would need signing and notarization.
 
 A built program must come with the notices of its libraries. `licenses/generate.sh` collects them in `THIRD_PARTY_LICENSES`, which is part of the program. It is read only when asked for, so it adds nothing to the launch. CI fails if the list is out of date.
@@ -243,8 +248,8 @@ The help is `docs/index.html`, published with GitHub Pages.
 
 0. **Interface (done):** real recent files, search, filters, completion, tray, collisions, settings screen (`⌘,`), resizable window. Not yet: Quick Look, scanning of unindexed drives.
 1. **Real operations (done):** copy, move, undo.
-2. **Overlay:** cached list, streaming results, tray, collisions.
-3. **Filters, completion and settings** (in the prototype).
+2. **Overlay (done):** cached list, streaming results, tray, collisions.
+3. **Filters, completion and settings** (done).
 4. **Hotkey:** front-app destination, launched from Shortcuts (done). The hotkey itself belongs to macOS Shortcuts or a similar launcher, since the app is not resident.
 
 ---
@@ -252,5 +257,5 @@ The help is `docs/index.html`, published with GitHub Pages.
 ## 10. Open questions
 
 - Do the focus-dependent keys in section 4 feel right in use?
-- Is `Enter` on the highlighted item, with an empty tray, convenient or too easy to trigger by accident?
+- Is the second `Enter` right after opening worth its extra key?
 - How much delay does Shortcuts add to the hotkey? It works, but has not been measured.

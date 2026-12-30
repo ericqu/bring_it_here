@@ -101,12 +101,25 @@ fn parse_size(text: &str) -> Option<u64> {
     Some((number.parse::<f64>().ok()? * unit) as u64)
 }
 
+/// Only the last `*` ever needs another try, so many of them cost no more than a few.
 fn glob(pattern: &[u8], text: &[u8]) -> bool {
-    match pattern.split_first() {
-        None => text.is_empty(),
-        Some((b'*', rest)) => (0..=text.len()).any(|skip| glob(rest, &text[skip..])),
-        Some((byte, rest)) => text.first() == Some(byte) && glob(rest, &text[1..]),
+    let (mut p, mut t) = (0, 0);
+    // After the last `*`, and where the text that follows it was last tried.
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        if pattern.get(p) == Some(&b'*') {
+            p += 1;
+            star = Some((p, t));
+        } else if pattern.get(p) == Some(&text[t]) {
+            (p, t) = (p + 1, t + 1);
+        } else if let Some((after, tried)) = star {
+            (p, t) = (after, tried + 1);
+            star = Some((after, t));
+        } else {
+            return false;
+        }
     }
+    pattern[p..].iter().all(|byte| *byte == b'*')
 }
 
 /// Splits a query into its filter tokens and its free text.
@@ -216,6 +229,20 @@ mod tests {
         assert_eq!(found(&items, "type:").len(), 4);
         assert_eq!(found(&items, ">").len(), 4);
         assert_eq!(found(&items, "nothing-like-this"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn patterns_match_and_never_take_long() {
+        for (pattern, text, matches) in [
+            ("*", "", true), ("a*", "a", true), ("*a*b", "xaxbxb", true), ("*ab", "aab", true),
+            ("a*c", "abd", false), ("*.pdf", "a.pdf.txt", false), ("a*b*c", "a-b-b-c", true), ("**x**", "axa", true),
+        ] {
+            assert_eq!(glob(pattern.as_bytes(), text.as_bytes()), matches, "{pattern} {text}");
+        }
+        let start = std::time::Instant::now();
+        assert!(!glob("*a".repeat(40).as_bytes(), "a".repeat(39).as_bytes()));
+        assert!(!glob(format!("{}x", "*a".repeat(100)).as_bytes(), "a".repeat(255).as_bytes()));
+        assert!(start.elapsed().as_secs() < 1);
     }
 
     #[test]

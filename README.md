@@ -27,13 +27,13 @@ With [Homebrew](https://brew.sh):
 brew install ericqu/tap/bring
 ```
 
-With a recent stable [Rust](https://rustup.rs) and Apple's command line tools (`xcode-select --install`):
+With [Rust](https://rustup.rs) 1.91 or later and Apple's command line tools (`xcode-select --install`):
 
 ```sh
-cargo install --locked --git https://github.com/ericqu/bring_it_here
+cargo install --locked --git https://github.com/ericqu/bring_it_here --tag v0.1.0
 ```
 
-Both build `bring` from source, which takes a few minutes. It is developed on Apple silicon. Intel Macs are untested.
+Both build `bring` from source, which takes a few minutes. It is developed on Apple silicon with macOS 27 and tested on macOS 26. Older versions and Intel Macs are untested.
 
 ## Use
 
@@ -45,13 +45,15 @@ bring --dry-run       # show the plan and change nothing
 bring --undo          # undo the last operation
 ```
 
+The first time, macOS asks whether your terminal may access folders such as Downloads. [The help lists the permissions](https://ericqu.github.io/bring_it_here/#permissions).
+
 Typing searches. `↓` goes to the list, where these keys apply:
 
 | Key | Action |
 |---|---|
 | `Space` | Choose the item, or remove it |
 | `⇧` tapped alone | Switch the item between Copy and Move (`Ctrl+T` in the terminal) |
-| `Enter` | Bring everything chosen, or the highlighted item if nothing is |
+| `Enter` | Bring everything chosen, or the highlighted item if nothing is. Right after opening, press it twice |
 | `⌘Z` twice | Undo the last operation (`Ctrl+Z` in the terminal) |
 | `⌘,` | Settings (`Ctrl+O` in the terminal) |
 | `Esc` | Close and change nothing |
@@ -66,12 +68,12 @@ Search filters combine with ordinary words: `invoice type:pdf >10mb added:today`
 
 - A copy gets its final name once it is complete.
 - A move to another drive compares every byte before it removes the original. The original stays if anything fails.
-- Undoing a move puts the item back. Undoing a copy sends the copy to the Trash. Undo skips an item that has changed since.
+- Undoing a move puts the item back. Undoing a copy sends the copy to the Trash. Undo skips an item that has changed since. `bring --forget` drops the last operation from the undo history, so that the one before it can be undone.
 
 Two known limits:
 
 - On FAT and exFAT drives, a file that appears under the same name during the final rename can be overwritten.
-- External drives without a Spotlight index are not searched.
+- External drives without a Spotlight index are not searched. The list names them when a search finds nothing.
 
 ## Development
 

@@ -10,7 +10,7 @@ Use the [bug form](https://github.com/ericqu/bring_it_here/issues/new?template=b
 
 ## Changing the code
 
-You need a recent stable Rust and Apple's command line tools (`xcode-select --install`).
+You need Rust 1.91 or later and Apple's command line tools (`xcode-select --install`).
 
 ```sh
 cargo clippy --all-targets -- -D warnings
@@ -21,6 +21,7 @@ cargo test --lib ops -- --ignored     # disk images and the real Trash; run it a
 - [architecture.md](architecture.md) records the expected behaviour. Update it in the same pull request when the behaviour changes.
 - Anything both interfaces share belongs in `src/session.rs`.
 - After changing the dependencies, run `licenses/generate.sh`.
+- After changing the version in `Cargo.toml`, change it in the install commands too. A test names the files.
 - To redraw the picture in the README from sample files:
 
   ```sh

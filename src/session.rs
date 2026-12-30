@@ -1,8 +1,8 @@
 //! What the window and the terminal interface share: the list, the tray, and what keys do.
 
-use crate::ops::{Entry, Finished, Operator, bring_report, check, undo_preview};
+use crate::ops::{Entry, Fate, Finished, Operator, bring_report, check, forget_report, undo_preview, undo_report};
 use crate::plan::{Planned, Step, Verb, dry_run_report, plan};
-use crate::recent::{Item, sort_recent, tilde};
+use crate::recent::{Item, Load, shown, sort_recent, tilde};
 use crate::search::{Clock, complete, search};
 use crate::settings::{OnCollision, Settings, key_name};
 use std::path::{Path, PathBuf};
@@ -47,15 +47,17 @@ pub enum Action {
     Bring(Job),
     /// Call `check_undo` in the background, then `show_undo`.
     CheckUndo(Operator),
-    /// Undo in the background, then call `undone`.
-    Undo(Operator),
+    /// Run it in the background, then call `undone`.
+    Undo(UndoJob),
 }
 
 /// Something that the next press of the same key will do.
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum Pending {
-    Bring,
+    /// Bring exactly this, after the question was read.
+    Bring { planned: Vec<Planned>, question: String },
     Undo,
+    /// Drop an operation that cannot be undone from the history.
+    Forget,
 }
 
 /// Items being brought, or taken back, in the background.
@@ -78,6 +80,25 @@ impl Job {
     pub fn run(self) -> Vec<Finished> {
         let on_item = |count| self.done.store(count, Ordering::Relaxed);
         self.operator.bring(&self.planned, self.on_collision, &self.stop, on_item)
+    }
+}
+
+/// Undoes the last operation, or only drops it from the history.
+pub struct UndoJob {
+    operator: Operator,
+    forget: bool,
+}
+
+impl UndoJob {
+    /// Returns what to tell the user.
+    pub fn run(self) -> String {
+        if !self.forget {
+            return format!("Undone:\n{}", undo_report(&self.operator.undo()));
+        }
+        match self.operator.forget_last() {
+            Ok(entries) => format!("Dropped from the undo history:\n{}", forget_report(&entries)),
+            Err(error) => format!("The undo history could not be changed: {error}"),
+        }
     }
 }
 
@@ -122,6 +143,13 @@ pub struct Session {
     /// The result of the last action, until the next key.
     pub message: Option<String>,
     pub loading: bool,
+    /// Why the list may be out of date, until the next search for files.
+    list_problem: Option<String>,
+    /// The drives that were not searched, and why.
+    drive_problems: Vec<String>,
+    /// Whether the user searched, moved or clicked to get to the highlighted item. Without
+    /// that, it is only where the highlight happens to be.
+    pointed: bool,
     pub clock: Clock,
 }
 
@@ -144,6 +172,9 @@ impl Session {
             pending: None,
             message: None,
             loading: false,
+            list_problem: None,
+            drive_problems: Vec::new(),
+            pointed: false,
             clock: Clock::read(),
         };
         session.set_items(items);
@@ -152,14 +183,33 @@ impl Session {
 
     // ---- List ----
 
+    /// Takes in results of a search for files. Returns whether they were the last.
+    pub fn take_load(&mut self, load: Load) -> bool {
+        match load {
+            Load::Part(items) => {
+                self.add_items(items);
+                false
+            }
+            Load::All(found) => {
+                self.loading = false;
+                // The items listed before are better than none.
+                if found.home_problem.is_some() { self.add_items(found.items) } else { self.set_items(found.items) }
+                self.list_problem = found.home_problem;
+                self.drive_problems = found.drive_problems;
+                true
+            }
+        }
+    }
+
     /// Adds the first fresh results to the ones already listed.
-    pub fn add_items(&mut self, mut fresh: Vec<Item>) {
+    fn add_items(&mut self, mut fresh: Vec<Item>) {
         fresh.append(&mut self.items.clone());
         self.set_items(fresh);
     }
 
     pub fn set_items(&mut self, mut items: Vec<Item>) {
-        let keep = self.touched.then(|| self.current().map(|item| item.path.clone())).flatten();
+        let before = self.current().map(|item| item.path.clone());
+        let keep = before.clone().filter(|_| self.touched);
         // Bringing these would do nothing, or put a folder inside itself.
         items.retain(|item| {
             item.path.parent() != Some(&self.destination) && !self.destination.starts_with(&item.path)
@@ -167,11 +217,19 @@ impl Session {
         sort_recent(&mut items);
         self.items = items;
         self.refilter(keep.as_deref());
+        if self.current().map(|item| &item.path) != before.as_ref() {
+            self.pointed = false;
+            // The question was about another item.
+            if self.tray.is_empty() && matches!(self.pending, Some(Pending::Bring { .. })) {
+                self.pending = None;
+            }
+        }
     }
 
     /// Follows a change of the search field.
     pub fn search(&mut self, query: &str) {
         self.touched = true;
+        self.pointed = true;
         self.forget_pending();
         self.query = query.into();
         self.refilter(None);
@@ -190,11 +248,12 @@ impl Session {
     }
 
     /// Why the list is empty, if it is.
-    pub fn empty_text(&self) -> Option<&'static str> {
+    pub fn empty_text(&self) -> Option<String> {
         match (self.visible.is_empty(), self.loading) {
             (false, _) => None,
-            (true, true) => Some("Looking for recent files…"),
-            (true, false) => Some("Nothing matches"),
+            (true, true) => Some("Looking for recent files…".into()),
+            (true, false) if self.drive_problems.is_empty() => Some("Nothing matches".into()),
+            (true, false) => Some(format!("Nothing matches. {}", self.drive_problems.join(" "))),
         }
     }
 
@@ -213,6 +272,7 @@ impl Session {
         if key == "enter" {
             return self.enter();
         }
+        self.pointed = true;
         self.forget_pending();
         let keys = &self.settings.keybindings;
         let (choose, toggle_verb) = (key_name(key) == keys.choose, key_name(key) == keys.toggle_verb);
@@ -296,6 +356,10 @@ impl Session {
     }
 
     pub fn toggle_item(&mut self, row: usize) {
+        if self.is_running() {
+            return;
+        }
+        self.pointed = true;
         let Some(ix) = self.visible.get(row) else { return };
         match self.position_in_tray(&self.items[*ix].path) {
             Some(position) => {
@@ -315,6 +379,9 @@ impl Session {
     }
 
     pub fn switch_verb(&mut self, position: usize) {
+        if self.is_running() {
+            return;
+        }
         if let Some(entry) = self.tray.get_mut(position) {
             entry.verb = entry.verb.other();
             self.replan();
@@ -322,6 +389,9 @@ impl Session {
     }
 
     pub fn remove(&mut self, position: usize) {
+        if self.is_running() {
+            return;
+        }
         if position < self.tray.len() {
             self.tray.remove(position);
             self.replan();
@@ -342,7 +412,7 @@ impl Session {
     pub fn note(&self, position: usize) -> Option<String> {
         match &self.planned[position].step {
             Step::Bring { to, renamed: true } => {
-                Some(format!("as {}", to.file_name().unwrap_or_default().to_string_lossy()))
+                Some(format!("as {}", name_of(to)))
             }
             Step::Bring { .. } => None,
             Step::Skip(reason) => Some(format!("skipped: {reason}")),
@@ -378,12 +448,16 @@ impl Session {
         } else {
             self.planned.clone()
         };
-        if self.needs_confirmation() && self.pending != Some(Pending::Bring) {
-            self.message = None;
-            self.pending = Some(Pending::Bring);
+        let is_confirmed = matches!(&self.pending, Some(Pending::Bring { planned: asked, .. }) if *asked == planned);
+        self.forget_pending();
+        if self.runner.for_real && planned.iter().all(|item| matches!(item.step, Step::Skip(_))) {
+            self.message = Some(format!("Nothing was brought.\n{}", skipped_lines(&planned)));
             return Action::Draw;
         }
-        self.forget_pending();
+        if !is_confirmed && let Some(question) = self.question(&planned) {
+            self.pending = Some(Pending::Bring { planned, question });
+            return Action::Draw;
+        }
         if !self.runner.for_real {
             return Action::Finish(Outcome::DryRun(dry_run_report(&planned, &self.destination)));
         }
@@ -399,15 +473,34 @@ impl Session {
         Action::Bring(job)
     }
 
+    /// What to ask before bringing this, if a second `Enter` is needed.
+    fn question(&self, planned: &[Planned]) -> Option<String> {
+        let (mut what, mut reason) = ("items".to_string(), "");
+        let mut is_needed = self.needs_confirmation();
+        // The tray shows its items and their new names. The highlighted item shows neither.
+        if let (true, [Planned { from, step: Step::Bring { to, renamed }, .. }]) = (self.tray.is_empty(), planned) {
+            what = name_of(from);
+            // A dry run changes nothing, and reports the new name.
+            is_needed |= self.runner.for_real && (*renamed || !self.pointed);
+            if *renamed {
+                what = format!("{what} as {}", name_of(to));
+                reason = " (that name is taken)";
+            }
+        }
+        let place = if self.needs_confirmation() { format!(" to {}", tilde(&self.destination)) } else { String::new() };
+        is_needed.then(|| format!("Press Enter again to bring {what}{place}{reason}."))
+    }
+
     /// The end, if all went well. Otherwise says what did not, and keeps those items:
     /// the list should then be loaded again.
     pub fn brought(&mut self, finished: &[Finished]) -> Option<Outcome> {
         let total = self.running.take().map_or(0, |running| running.total);
         let report = bring_report(finished, &self.destination);
-        if finished.len() == total && finished.iter().all(Finished::is_clean) {
+        let is_brought = |item: &Finished| matches!(item.fate, Fate::Brought { .. });
+        if finished.len() == total && finished.iter().all(Finished::is_clean) && finished.iter().any(is_brought) {
             return Some(Outcome::Done(report));
         }
-        let is_settled = |path: &Path| finished.iter().any(|item| item.from == path && !item.has_failed());
+        let is_settled = |path: &Path| finished.iter().any(|item| item.from == path && is_brought(item));
         self.tray.retain(|entry| !is_settled(&entry.item.path));
         self.replan();
         let stopped = if finished.len() < total { "Stopped. " } else { "" };
@@ -423,24 +516,31 @@ impl Session {
             return Action::Draw;
         }
         self.touched = true;
-        let is_confirmed = self.pending == Some(Pending::Undo);
+        let pending = self.pending.take();
         self.forget_pending();
         let operator = self.runner.operator.clone();
-        if !is_confirmed {
-            return Action::CheckUndo(operator);
-        }
+        let forget = match pending {
+            Some(Pending::Undo) => false,
+            Some(Pending::Forget) => true,
+            _ => return Action::CheckUndo(operator),
+        };
         self.running = Some(Running { done: Arc::default(), total: 0, stop: Arc::default() });
-        Action::Undo(operator)
+        Action::Undo(UndoJob { operator, forget })
     }
 
     /// `key` is the shortcut that the interface has for undo.
     pub fn show_undo(&mut self, check: &UndoCheck, key: &str) {
+        // The answer can come after another key has started something.
+        if self.is_running() {
+            return;
+        }
         let Some(entry) = check.entries.first() else {
             self.message = Some("There is nothing to undo.".into());
             return;
         };
         let next = match (check.is_possible, self.runner.for_real) {
-            (false, _) => "It cannot be undone".to_string(),
+            (false, false) => "It cannot be undone".to_string(),
+            (false, true) => format!("It cannot be undone. Press {key} again to drop it from the undo history"),
             (true, false) => "Dry run: undoing it".to_string(),
             (true, true) => format!("Press {key} again to undo it"),
         };
@@ -449,13 +549,17 @@ impl Session {
             age => format!("{age} ago"),
         };
         self.message = Some(format!("Last brought {age}. {next}:\n{}", check.preview));
-        self.pending = (check.is_possible && self.runner.for_real).then_some(Pending::Undo);
+        self.pending = match (self.runner.for_real, check.is_possible) {
+            (false, _) => None,
+            (true, true) => Some(Pending::Undo),
+            (true, false) => Some(Pending::Forget),
+        };
     }
 
     /// The list should be loaded again after this.
-    pub fn undone(&mut self, report: &str) {
+    pub fn undone(&mut self, report: String) {
         self.running = None;
-        self.message = Some(format!("Undone:\n{report}"));
+        self.message = Some(report);
         self.replan();
     }
 
@@ -477,18 +581,33 @@ impl Session {
 
     /// What a second `Enter` will do, when it is needed.
     pub fn confirmation(&self) -> Option<String> {
-        (self.pending == Some(Pending::Bring))
-            .then(|| format!("Press Enter again to bring items to {}.", tilde(&self.destination)))
+        match &self.pending {
+            Some(Pending::Bring { question, .. }) => Some(question.clone()),
+            _ => None,
+        }
     }
 
-    /// The message, cut to a few lines.
+    /// What is wrong with the list, then the message, cut to a few lines.
     pub fn message_lines(&self) -> Vec<String> {
         const SHOWN: usize = 6;
-        let Some(message) = &self.message else { return Vec::new() };
+        let message = self.message.as_deref().unwrap_or_default();
         let hidden = message.lines().count().saturating_sub(SHOWN);
         let more = (hidden > 0).then(|| format!("  … and {hidden} more"));
-        message.lines().take(SHOWN).map(String::from).chain(more).collect()
+        self.list_problem.iter().cloned().chain(message.lines().take(SHOWN).map(String::from)).chain(more).collect()
     }
+}
+
+/// The last part of a path, as it can be shown.
+fn name_of(path: &Path) -> String {
+    shown(&path.file_name().unwrap_or_default().to_string_lossy())
+}
+
+fn skipped_lines(planned: &[Planned]) -> String {
+    let line = |item: &Planned| match &item.step {
+        Step::Skip(reason) => Some(format!("  skipped  {}  ({reason})", tilde(&item.from))),
+        Step::Bring { .. } => None,
+    };
+    planned.iter().filter_map(line).collect::<Vec<_>>().join("\n")
 }
 
 pub fn size_label(bytes: u64) -> String {
@@ -508,3 +627,7 @@ pub fn age_label(seconds: i64) -> String {
         _ => format!("{} d", seconds / 86_400),
     }
 }
+
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod tests;

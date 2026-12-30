@@ -2,6 +2,7 @@
 name = "bring_it_here"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.91"
 description = "Pull recent files and folders to where you are"
 license = "MIT"
 homepage = "https://ericqu.github.io/bring_it_here/"

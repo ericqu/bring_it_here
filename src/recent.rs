@@ -5,8 +5,11 @@ use std::ffi::{CString, OsStr};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
-use std::{fs, io};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::{fs, io, thread};
 
 const CACHE_LIMIT: usize = 500;
 /// Folders that macOS presents as a single item.
@@ -61,17 +64,64 @@ pub fn home() -> PathBuf {
     std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"))
 }
 
-/// `/Users/me/Documents` becomes `~/Documents`.
+/// A name as it can safely be printed. Control characters could give orders to the
+/// terminal, and those that change the direction of the text could disguise a name.
+pub fn shown(name: &str) -> String {
+    let is_unsafe = |char: char| char.is_control() || matches!(char, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    name.replace(is_unsafe, "\u{fffd}")
+}
+
+/// `/Users/me/Documents` becomes `~/Documents`. Only for showing: see `shown`.
 pub fn tilde(path: &Path) -> String {
     match path.strip_prefix(home()) {
         Ok(rest) if rest.as_os_str().is_empty() => "~".into(),
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => path.display().to_string(),
+        Ok(rest) => shown(&format!("~/{}", rest.display())),
+        Err(_) => shown(&path.display().to_string()),
     }
 }
 
-/// Items from the last `days` days, most recent first. Slow: run it in the background.
-pub fn fetch(days: u32, settings: &Settings) -> Vec<Item> {
+/// Results of a search for files, as they come in.
+pub enum Load {
+    /// Some of the items, from one drive or a shorter period.
+    Part(Vec<Item>),
+    /// The end of the search.
+    All(Found),
+}
+
+#[derive(Debug, Default)]
+pub struct Found {
+    /// Everything that was found, most recent first.
+    pub items: Vec<Item>,
+    /// Why the home folder could not be searched.
+    pub home_problem: Option<String>,
+    /// The drives that could not be searched, each with the reason.
+    pub drive_problems: Vec<String>,
+}
+
+/// How long the drives may still take once the home folder is done.
+const PATIENCE: Duration = Duration::from_secs(15);
+
+/// Searches in the background: the last two days for quick results, and the whole period.
+pub fn load(settings: &Settings) -> Receiver<Load> {
+    let (sender, results) = mpsc::channel();
+    // Nobody is listening any more if the interface has closed or searches anew.
+    let part = |sender: &Sender<Load>, items| drop(sender.send(Load::Part(items)));
+    let (quick, few) = (sender.clone(), Arc::new(settings.clone()));
+    let all = few.clone();
+    thread::spawn(move || fetch(few.days.min(2), &few, |items| part(&quick, items)));
+    thread::spawn(move || {
+        let found = fetch(all.days, &all, |items| part(&sender, items));
+        if found.home_problem.is_none() {
+            // Losing the cache only makes the next launch start empty.
+            let _ = save_cache(&found.items);
+        }
+        let _ = sender.send(Load::All(found));
+    });
+    results
+}
+
+/// Items from the last `days` days. Each drive's go to `on_part` as soon as it answers.
+fn fetch(days: u32, settings: &Arc<Settings>, on_part: impl FnMut(Vec<Item>)) -> Found {
     let attribute = match settings.recency {
         Recency::DateAdded => "kMDItemDateAdded",
         Recency::DateModified => "kMDItemFSContentChangeDate",
@@ -79,25 +129,66 @@ pub fn fetch(days: u32, settings: &Settings) -> Vec<Item> {
     };
     let query = format!("{attribute} >= $time.today(-{days})");
     let exclude = Exclude::new(&settings.exclude);
-    let mut items: Vec<Item> = std::thread::scope(|scope| {
-        let searches: Vec<_> = roots(settings.external_drives)
-            .into_iter()
-            .map(|root| {
-                let (query, exclude) = (&query, &exclude);
-                scope.spawn(move || {
-                    spotlight(&root, query)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter(|path| !exclude.matches(path))
-                        .filter_map(|path| Item::read(path, settings.recency))
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        searches.into_iter().flat_map(|s| s.join().unwrap_or_default()).collect()
-    });
-    sort_recent(&mut items);
-    items
+    let recency = settings.recency;
+    let search = move |root: &Path| {
+        let paths = spotlight(root, &query)?;
+        if paths.is_empty() && !is_indexed(root) {
+            return Err(io::Error::other("has no Spotlight index"));
+        }
+        let wanted = paths.into_iter().filter(|path| !exclude.matches(path));
+        Ok(wanted.filter_map(|path| Item::read(path, recency)).collect())
+    };
+    gather(roots(settings.external_drives), PATIENCE, search, on_part)
+}
+
+/// Searches every root at the same time. The first one, the home folder, may take as long
+/// as it needs; the others then have `patience` left, so that a drive that does not
+/// answer cannot hold back the rest.
+fn gather(
+    roots: Vec<PathBuf>,
+    patience: Duration,
+    search: impl Fn(&Path) -> io::Result<Vec<Item>> + Send + Sync + 'static,
+    mut on_part: impl FnMut(Vec<Item>),
+) -> Found {
+    let (sender, answers) = mpsc::channel();
+    let search = Arc::new(search);
+    for (ix, root) in roots.iter().cloned().enumerate() {
+        let (sender, search) = (sender.clone(), search.clone());
+        thread::spawn(move || drop(sender.send((ix, search(&root)))));
+    }
+    drop(sender);
+    let mut found = Found::default();
+    let mut problems: Vec<Option<String>> = vec![Some("did not answer".into()); roots.len()];
+    let mut deadline: Option<Instant> = None;
+    for _ in &roots {
+        let answer = match deadline {
+            None => answers.recv().ok(),
+            Some(deadline) => answers.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok(),
+        };
+        let Some((ix, result)) = answer else { break };
+        if ix == 0 {
+            deadline = Some(Instant::now() + patience);
+        }
+        problems[ix] = match result {
+            Ok(items) => {
+                found.items.extend(items.iter().cloned());
+                on_part(items);
+                None
+            }
+            Err(error) => Some(error.to_string()),
+        };
+    }
+    for (ix, (root, problem)) in roots.iter().zip(problems).enumerate() {
+        let Some(problem) = problem else { continue };
+        if ix == 0 {
+            found.home_problem = Some(format!("Recent files cannot be found: the startup disk {problem}."));
+        } else {
+            let name = shown(&root.file_name().unwrap_or_default().to_string_lossy());
+            found.drive_problems.push(format!("{name} {problem}."));
+        }
+    }
+    sort_recent(&mut found.items);
+    found
 }
 
 pub fn sort_recent(items: &mut Vec<Item>) {
@@ -112,9 +203,11 @@ fn roots(external_drives: bool) -> Vec<PathBuf> {
         return roots;
     }
     for entry in fs::read_dir("/Volumes").into_iter().flatten().flatten() {
-        // The startup disk appears here as a symlink; snapshots are not user drives.
+        // The startup disk appears here as a symlink. Snapshots and hidden folders, such as
+        // those of Time Machine, are not user drives.
         let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
-        if is_dir && !entry.file_name().as_bytes().starts_with(b"com.apple.") {
+        let name = entry.file_name();
+        if is_dir && !name.as_bytes().starts_with(b"com.apple.") && !name.as_bytes().starts_with(b".") {
             roots.push(entry.path());
         }
     }
@@ -123,6 +216,9 @@ fn roots(external_drives: bool) -> Vec<PathBuf> {
 
 fn spotlight(root: &Path, query: &str) -> io::Result<Vec<PathBuf>> {
     let output = Command::new("/usr/bin/mdfind").arg("-0").arg("-onlyin").arg(root).arg(query).output()?;
+    if !output.status.success() {
+        return Err(io::Error::other("could not be searched with Spotlight"));
+    }
     Ok(output
         .stdout
         .split(|byte| *byte == 0)
@@ -131,7 +227,21 @@ fn spotlight(root: &Path, query: &str) -> io::Result<Vec<PathBuf>> {
         .collect())
 }
 
-fn is_bundle_name(path: &Path) -> bool {
+/// Whether Spotlight covers the drive of `root`. Asked when nothing was found, since
+/// `mdfind` does not tell an empty answer from a missing index.
+fn is_indexed(root: &Path) -> bool {
+    // `mdutil` knows drives only, and the home folder is on the startup disk.
+    let drive = if root.starts_with("/Volumes") { root } else { Path::new("/") };
+    let output = Command::new("/usr/bin/mdutil").arg("-s").arg(drive).output();
+    // Without a clear no, nothing recent is the likelier reason.
+    output.is_ok_and(|output| !says_no_index(&String::from_utf8_lossy(&output.stdout)))
+}
+
+fn says_no_index(status: &str) -> bool {
+    status.contains("Indexing disabled") || status.contains("No index")
+}
+
+pub fn is_bundle_name(path: &Path) -> bool {
     path.extension()
         .and_then(OsStr::to_str)
         .is_some_and(|ext| BUNDLES.contains(&ext.to_ascii_lowercase().as_str()))
@@ -217,8 +327,15 @@ pub fn save_window_size(width: f32, height: f32) -> io::Result<()> {
     replace_file(&cache_file("window"), format!("{width} {height}").as_bytes())
 }
 
-/// The previous results, without the items that no longer exist.
+/// The previous results, without the items that no longer exist. Empty if a drive that
+/// does not answer would hold back the launch.
 pub fn load_cache(recency: Recency) -> Vec<Item> {
+    let (sender, items) = mpsc::channel();
+    thread::spawn(move || drop(sender.send(read_cache(recency))));
+    items.recv_timeout(Duration::from_secs(1)).unwrap_or_default()
+}
+
+fn read_cache(recency: Recency) -> Vec<Item> {
     let bytes = fs::read(cache_file("recent")).unwrap_or_default();
     let mut items: Vec<Item> = bytes
         .split(|byte| *byte == 0)
@@ -243,7 +360,8 @@ pub fn replace_file(file: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder)?;
     }
-    let partial = file.with_extension(std::process::id().to_string());
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let partial = file.with_extension(format!("{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
     fs::write(&partial, bytes)?;
     fs::rename(partial, file)
 }
@@ -267,6 +385,41 @@ mod tests {
         for wanted in ["/Users/me/Downloads/Tool.app", "/Users/me/targets/plan.md", "/Volumes/USB/Library/a.pdf"] {
             assert!(!exclude.matches(Path::new(wanted)), "{wanted}");
         }
+    }
+
+    #[test]
+    fn a_drive_that_hangs_or_fails_holds_nothing_back() {
+        let item = |name: &str| Item {
+            path: name.into(), name: name.into(), is_dir: false, size: 1, added: 1, date: 1,
+        };
+        let search = move |root: &Path| match root.to_str().unwrap() {
+            "/Volumes/hangs" => loop {
+                thread::park();
+            },
+            "/Volumes/bare" => Err(io::Error::other("has no Spotlight index")),
+            root => Ok(vec![item(root)]),
+        };
+        let roots = |names: &[&str]| names.iter().map(PathBuf::from).collect();
+        let mut parts = 0;
+        let all = roots(&["/home", "/Volumes/hangs", "/Volumes/bare", "/Volumes/usb"]);
+        let found = gather(all, Duration::from_millis(300), search, |_| parts += 1);
+        assert_eq!((found.items.len(), parts, found.home_problem), (2, 2, None));
+        assert_eq!(found.drive_problems, ["hangs did not answer.", "bare has no Spotlight index."]);
+        // Only the home folder is worth a warning of its own.
+        let found = gather(roots(&["/Volumes/bare", "/Volumes/usb"]), Duration::from_secs(5), search, |_| {});
+        assert!(found.home_problem.unwrap().contains("no Spotlight index") && found.items.len() == 1);
+    }
+
+    #[test]
+    fn a_missing_index_is_told_from_an_unclear_answer() {
+        assert!(says_no_index("/Volumes/USB:\n\tIndexing disabled. \n") && says_no_index("/Volumes/USB:\n\tNo index. \n"));
+        assert!(!says_no_index("/:\n\tIndexing enabled. \n") && !says_no_index("\tError: unknown indexing state.\n"));
+    }
+
+    #[test]
+    fn names_cannot_give_orders_to_the_terminal() {
+        assert_eq!(shown("a\u{1b}[2J\n\u{202e}fdp.exe"), "a\u{fffd}[2J\u{fffd}\u{fffd}fdp.exe");
+        assert_eq!(tilde(&home().join("a\u{7}/日本.txt")), "~/a\u{fffd}/日本.txt");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use bring_it_here::{about, front};
-use bring_it_here::ops::{Operator, undo_preview, undo_report};
+use bring_it_here::ops::{Operator, forget_report, undo_preview, undo_report};
 use bring_it_here::recent;
 use bring_it_here::settings::{self, Store};
 use bring_it_here::session::{Outcome, Runner};
@@ -26,12 +26,12 @@ struct Args {
     /// Show what would happen without changing any file.
     #[arg(long)]
     dry_run: bool,
-    /// Really copy and move the items. This is the default; kept so that older scripts work.
-    #[arg(long, hide = true, conflicts_with = "dry_run")]
-    for_real: bool,
     /// Undo what was brought last, without opening the window.
     #[arg(long, conflicts_with_all = ["destination", "front_app", "tui"])]
     undo: bool,
+    /// Drop the last operation from the undo history, without undoing it. The files stay.
+    #[arg(long, conflicts_with_all = ["destination", "front_app", "tui", "dry_run", "undo"])]
+    forget: bool,
     /// Print the licenses of bring and of the software it is built with.
     #[arg(long, exclusive = true)]
     licenses: bool,
@@ -47,6 +47,9 @@ fn main() {
     let runner = Runner { operator: Operator::default(), for_real: !args.dry_run };
     if args.undo {
         return undo(&runner);
+    }
+    if args.forget {
+        return forget(&runner);
     }
     let store = Store::open(settings::default_file());
     if args.front_app {
@@ -75,8 +78,8 @@ fn main() {
     let destination = args.destination.unwrap_or_else(|| PathBuf::from("."));
     let destination = match destination.canonicalize() {
         Ok(path) if path.is_dir() => path,
-        Ok(path) => fail(&format!("{} is not a folder", path.display())),
-        Err(error) => fail(&format!("{}: {error}", destination.display())),
+        Ok(path) => fail(&format!("{} is not a folder", recent::tilde(&path))),
+        Err(error) => fail(&format!("{}: {error}", recent::tilde(&destination))),
     };
     let is_terminal = stdin().is_terminal() && stdout().is_terminal();
     if args.tui && !is_terminal {
@@ -152,9 +155,24 @@ fn undo(runner: &Runner) {
     if entries.is_empty() {
         println!("There is nothing to undo.");
     } else if runner.for_real {
-        println!("{}", undo_report(&runner.operator.undo()));
+        let outcomes = runner.operator.undo();
+        println!("{}", undo_report(&outcomes));
+        if outcomes.iter().any(|(_, outcome)| matches!(outcome, Err(refusal) if refusal.try_again)) {
+            println!("What was left can be tried again. `bring --forget` drops it from the undo history.");
+        }
+        if outcomes.iter().any(|(_, outcome)| outcome.is_err()) {
+            std::process::exit(1);
+        }
     } else {
         println!("DRY RUN: nothing was changed.\n{}", undo_preview(&entries));
+    }
+}
+
+fn forget(runner: &Runner) {
+    match runner.operator.forget_last() {
+        Ok(entries) if entries.is_empty() => println!("The undo history is empty."),
+        Ok(entries) => println!("Dropped from the undo history:\n{}", forget_report(&entries)),
+        Err(error) => fail(&format!("the undo history could not be changed: {error}")),
     }
 }
 

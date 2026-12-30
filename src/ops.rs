@@ -4,7 +4,7 @@
 //! nothing is ever overwritten.
 
 use crate::plan::{Planned, Step, Verb, numbered};
-use crate::recent::{home, replace_file, tilde};
+use crate::recent::{home, replace_file, shown, tilde};
 use crate::settings::OnCollision;
 use serde::{Deserialize, Serialize};
 use std::ffi::{CString, c_char, c_int};
@@ -156,6 +156,14 @@ impl Operator {
         outcomes
     }
 
+    /// Drops the last run from the history without undoing it, so that the one before it
+    /// can be undone. The files stay as they are.
+    pub fn forget_last(&self) -> io::Result<Vec<Entry>> {
+        let entries = self.last_run();
+        entries.iter().try_for_each(|entry| self.forget(entry))?;
+        Ok(entries)
+    }
+
     fn forget(&self, done: &Entry) -> io::Result<()> {
         let text = fs::read_to_string(&self.history)?;
         let is_done = |line: &&str| serde_json::from_str::<Entry>(line).is_ok_and(|entry| entry == *done);
@@ -194,21 +202,28 @@ pub fn check(entry: &Entry) -> Result<(), Refusal> {
     match fingerprint(&entry.to) {
         Ok(now) if now == entry.fingerprint => {}
         Ok(_) => return refuse("has changed since", false),
-        // A missing folder may be an unplugged drive.
         Err(error) if error.kind() == ErrorKind::NotFound => {
-            return refuse("is no longer there", !entry.to.parent().is_some_and(Path::exists));
+            return refuse("is no longer there", is_on_missing_drive(&entry.to));
         }
         Err(error) => return refuse(&error.to_string(), true),
     }
     if entry.verb == Verb::Move {
-        if exists(&entry.from) {
-            return refuse("its original place is taken", true);
+        match exists(&entry.from) {
+            Ok(false) => {}
+            Ok(true) => return refuse("its original place is taken", true),
+            Err(error) => return refuse(&error.to_string(), true),
         }
         if !entry.from.parent().is_some_and(Path::is_dir) {
             return refuse("its original folder is not there", true);
         }
     }
     Ok(())
+}
+
+/// Whether the item was on a drive that is not connected now.
+fn is_on_missing_drive(path: &Path) -> bool {
+    let drive = path.strip_prefix("/Volumes").ok().and_then(|rest| rest.iter().next());
+    drive.is_some_and(|drive| !Path::new("/Volumes").join(drive).exists())
 }
 
 /// The names, sizes and modification dates of everything in an item.
@@ -292,8 +307,21 @@ fn bring_one(from: &Path, to: &Path, mut renamed: bool, verb: Verb, on_collision
             }
             Err(Trouble::Taken) => {
                 let is_dir = fs::symlink_metadata(from).is_ok_and(|meta| meta.is_dir());
-                let free = |name: &str| !exists(&destination.join(name));
-                to = destination.join(numbered(&name.to_string_lossy(), is_dir, free));
+                let mut problem = None;
+                let free = |name: &str| match exists(&destination.join(name)) {
+                    Ok(is_taken) => !is_taken,
+                    // The same would happen for every name, so stop looking.
+                    Err(error) => {
+                        problem = Some(error);
+                        true
+                    }
+                };
+                let free = numbered(&name.to_string_lossy(), is_dir, free);
+                if let Some(error) = problem {
+                    return (Fate::Failed(error.to_string()), verb);
+                }
+                let Some(free) = free else { break };
+                to = destination.join(free);
                 renamed = true;
             }
             Err(Trouble::Other(error)) => return (Fate::Failed(error.to_string()), verb),
@@ -325,7 +353,7 @@ impl std::fmt::Display for Trouble {
 }
 
 fn copy(from: &Path, to: &Path) -> Result<(), Trouble> {
-    if exists(to) {
+    if exists(to)? {
         return Err(Trouble::Taken);
     }
     let staged = Staged::copy(from, to)?;
@@ -414,6 +442,9 @@ fn removable(path: &Path) -> io::Result<()> {
         if meta.st_flags() & LOCKED != 0 {
             return refuse("is locked, so the original could not be removed");
         }
+        if !deletable(path) {
+            return refuse("is protected from being deleted, so the original could not be removed");
+        }
         if meta.is_dir() {
             if !writable(path) {
                 return refuse("is read-only, so the original could not be removed");
@@ -425,6 +456,18 @@ fn removable(path: &Path) -> io::Result<()> {
         Ok(())
     }
     walk(path, &writable)
+}
+
+/// Whether the permissions allow removing this very item. An access list can forbid it in
+/// a folder that is writable, as macOS does for `~/Documents` and `~/Downloads`.
+fn deletable(path: &Path) -> bool {
+    /// From `sys/unistd.h`.
+    const DELETE_OK: c_int = 1 << 12;
+    let Ok(path) = c_path(path) else { return false };
+    // SAFETY: a valid C string.
+    let status = unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), DELETE_OK, libc::AT_SYMLINK_NOFOLLOW) };
+    // Any other error says nothing about the permissions.
+    status == 0 || !matches!(io::Error::last_os_error().raw_os_error(), Some(libc::EACCES | libc::EPERM))
 }
 
 /// A copy being made in a hidden folder beside its final place, and removed if it is not
@@ -498,7 +541,7 @@ fn rename_new(from: &Path, to: &Path) -> Result<(), Trouble> {
         Some(libc::EEXIST | libc::ENOTEMPTY) => Err(Trouble::Taken),
         // Some drives, such as FAT ones, cannot do both at once. Known issue: something
         // that appears between the check and the rename is overwritten.
-        Some(libc::ENOTSUP) if exists(to) => Err(Trouble::Taken),
+        Some(libc::ENOTSUP) if exists(to)? => Err(Trouble::Taken),
         Some(libc::ENOTSUP) => Ok(fs::rename(from, to)?),
         _ => Err(error.into()),
     }
@@ -576,9 +619,14 @@ fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
     }
 }
 
-/// Whether there is anything at this path, including a broken symlink.
-fn exists(path: &Path) -> bool {
-    !matches!(fs::symlink_metadata(path), Err(error) if error.kind() == ErrorKind::NotFound)
+/// Whether there is anything at this path, including a broken symlink. Fails when that
+/// cannot be known, as in a folder that may not be searched.
+fn exists(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 fn c_path(path: &Path) -> io::Result<CString> {
@@ -594,7 +642,7 @@ pub fn bring_report(finished: &[Finished], destination: &Path) -> String {
         lines.push(match &item.fate {
             Fate::Brought { to, renamed, problem } => {
                 let done = if item.verb == Verb::Copy { "copied" } else { "moved" };
-                let name = to.file_name().unwrap_or_default().to_string_lossy();
+                let name = shown(&to.file_name().unwrap_or_default().to_string_lossy());
                 let note = if *renamed { "  (renamed: that name was taken)" } else { "" };
                 let problem = problem.as_ref().map(|text| format!("  ! {text}")).unwrap_or_default();
                 format!("  {done}  {from}  ->  {name}{note}{problem}")
@@ -614,6 +662,11 @@ pub fn undo_preview(entries: &[Entry]) -> String {
 
 pub fn undo_report(outcomes: &[(Entry, Result<(), Refusal>)]) -> String {
     undo_lines(outcomes, "moved back", "moved to the Trash", "left")
+}
+
+/// Lists what was dropped from the history.
+pub fn forget_report(entries: &[Entry]) -> String {
+    entries.iter().map(|entry| format!("  left  {}", tilde(&entry.to))).collect::<Vec<_>>().join("\n")
 }
 
 fn undo_lines(outcomes: &[(Entry, Result<(), Refusal>)], back: &str, trashed: &str, left: &str) -> String {

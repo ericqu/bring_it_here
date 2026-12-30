@@ -216,6 +216,36 @@ fn undo_leaves_what_has_changed() {
 }
 
 #[test]
+fn a_run_that_cannot_be_undone_does_not_block_the_one_before() {
+    let world = World::new();
+    let (first, second) = (world.write("there/1.txt", "1"), world.write("there/2.txt", "2"));
+    world.bring(&[(&first, Verb::Move)]);
+    // The folder it was brought to is deleted: nothing will ever bring it back.
+    fs::create_dir(world.path("gone")).unwrap();
+    assert_clean(&world.bring_to(&world.path("gone"), &[(&second, Verb::Copy)], OnCollision::Rename));
+    fs::remove_dir_all(world.path("gone")).unwrap();
+    assert!(matches!(&world.operator.undo()[0].1, Err(refusal) if !refusal.try_again));
+    assert!(world.operator.undo()[0].1.is_ok());
+    assert_eq!(world.read("there/1.txt"), "1");
+
+    // One that may still be undone stays until it is dropped, and its files stay too.
+    world.bring(&[(&first, Verb::Move)]);
+    world.bring(&[(&second, Verb::Move)]);
+    world.write("there/2.txt", "in the way");
+    assert!(matches!(&world.operator.undo()[0].1, Err(refusal) if refusal.try_again));
+    assert_eq!(world.operator.forget_last().unwrap().len(), 1);
+    assert_eq!((world.read("here/2.txt").as_str(), world.read("there/2.txt").as_str()), ("2", "in the way"));
+    assert!(world.operator.undo()[0].1.is_ok());
+    assert!(world.operator.forget_last().unwrap().is_empty());
+}
+
+#[test]
+fn only_a_missing_drive_may_come_back() {
+    assert!(is_on_missing_drive(Path::new("/Volumes/bring-no-such-drive/folder/a.txt")));
+    assert!(!is_on_missing_drive(Path::new("/Users/nobody/folder/a.txt")));
+}
+
+#[test]
 fn undo_goes_back_one_run_at_a_time() {
     let world = World::new();
     let (first, second) = (world.write("there/1.txt", "1"), world.write("there/2.txt", "2"));
@@ -558,4 +588,94 @@ fn an_original_that_changes_during_a_move_is_kept_and_undo_trashes_the_copy() {
     assert!(world.operator.undo().iter().all(|(_, outcome)| outcome.is_ok()));
     assert!(!drive.mount.join("folder").exists() && drive.mount.join("folder.trashed").is_dir());
     assert_eq!(world.names("there/folder"), ["a.txt", "new.txt"]);
+}
+
+// ---- Cases found in the review before the first release ----
+
+#[test]
+fn a_long_name_that_is_taken_is_shortened() {
+    for verb in [Verb::Copy, Verb::Move] {
+        let name = format!("{}.pdf", "é".repeat(250));
+        let world = World::new();
+        let source = world.write(&format!("there/{name}"), "new");
+        // Taken only after the plan was made, so that bringing has to find the name.
+        let planned = plan(&[(source, verb)], &world.path("here"), OnCollision::Rename);
+        world.write(&format!("here/{name}"), "mine");
+        let (world, finished) = within_seconds(10, move || {
+            let finished = world.operator.bring(&planned, OnCollision::Rename, &AtomicBool::new(false), |_| {});
+            (world, finished)
+        });
+        let Fate::Brought { to, renamed: true, problem: None } = &finished[0].fate else { panic!("{finished:?}") };
+        assert!(to.to_str().unwrap().ends_with("é 2.pdf"));
+        assert_eq!((fs::read_to_string(to).unwrap(), world.read(&format!("here/{name}"))), ("new".into(), "mine".into()));
+    }
+}
+
+#[test]
+fn a_destination_that_cannot_be_searched_fails_without_hanging() {
+    let world = World::new();
+    let source = world.write("there/a.txt", "a");
+    let here = world.path("here");
+    fs::set_permissions(&here, fs::Permissions::from_mode(0o600)).unwrap();
+    let (world, fates) = within_seconds(10, move || {
+        let fates = [Verb::Copy, Verb::Move].map(|verb| world.bring(&[(&source, verb)]).remove(0));
+        (world, fates)
+    });
+    fs::set_permissions(&here, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(fates.iter().all(|fate| matches!(fate, Fate::Failed(_))), "{fates:?}");
+    assert_eq!((world.read("there/a.txt").as_str(), world.names("here").len()), ("a", 0));
+}
+
+#[test]
+fn a_bundle_keeps_its_extension_when_renamed() {
+    let world = World::new();
+    world.write("there/Song.logicx/data", "new");
+    world.write("here/Song.logicx/data", "mine");
+    assert_clean(&world.bring(&[(&world.path("there/Song.logicx"), Verb::Copy)]));
+    assert_eq!(world.names("here"), ["Song 2.logicx", "Song.logicx"]);
+}
+
+#[test]
+fn reports_give_no_orders_to_the_terminal() {
+    let world = World::new();
+    let source = world.write("there/a\u{1b}[2J\u{7}.txt", "a");
+    let here = world.path("here");
+    let planned = plan(&[(source, Verb::Copy)], &here, OnCollision::Rename);
+    let finished = world.operator.bring(&planned, OnCollision::Rename, &AtomicBool::new(false), |_| {});
+    let entries = world.operator.last_run();
+    let preview = undo_preview(&entries);
+    let dropped = forget_report(&entries);
+    let undone = undo_report(&world.operator.undo());
+    for report in [crate::plan::dry_run_report(&planned, &here), bring_report(&finished, &here), preview, dropped, undone] {
+        assert!(report.contains(".txt") && !report.contains(['\u{1b}', '\u{7}']), "{report:?}");
+    }
+}
+
+#[test]
+fn protection_from_deletion_is_noticed() {
+    let world = World::new();
+    world.write("there/folder/inner/a.txt", "a");
+    symlink("nowhere", world.path("there/folder/broken")).unwrap();
+    let (folder, inner) = (world.path("there/folder"), world.path("there/folder/inner"));
+    removable(&folder).unwrap();
+    run("/bin/chmod", &["+a", "everyone deny delete"], &inner);
+    let refusal = removable(&folder).unwrap_err().to_string();
+    assert!(refusal.contains("inner is protected from being deleted"), "{refusal}");
+}
+
+#[test]
+#[ignore = "attaches a disk image"]
+fn a_protected_folder_is_not_half_moved_to_another_drive() {
+    let world = World::new();
+    let drive = Drive::new(&world, "APFS", 20);
+    world.write("there/folder/a.txt", "a");
+    world.write("there/folder/inner/b.txt", "b");
+    let folder = world.path("there/folder");
+    run("/bin/chmod", &["+a", "everyone deny delete"], &world.path("there/folder/inner"));
+    let before = fingerprint(&folder).unwrap();
+    let fates = world.bring_to(&drive.mount, &[(&folder, Verb::Move)], OnCollision::Rename);
+    assert!(matches!(&fates[0], Fate::Failed(reason) if reason.contains("protected")), "{fates:?}");
+    assert_eq!(fingerprint(&folder).unwrap(), before);
+    assert!(!drive.mount.join("folder").exists());
+    drop(drive);
 }

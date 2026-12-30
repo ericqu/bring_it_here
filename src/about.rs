@@ -59,6 +59,20 @@ mod tests {
     }
 
     #[test]
+    fn the_install_commands_name_this_version() {
+        let command = format!("--git {REPOSITORY} --tag v{VERSION}");
+        for (name, text) in [
+            ("README.md", include_str!("../README.md")),
+            ("docs/index.html", include_str!("../docs/index.html")),
+            ("architecture.md", include_str!("../architecture.md")),
+        ] {
+            assert!(text.contains(&command), "{name} should install v{VERSION}");
+        }
+        let rust = env!("CARGO_PKG_RUST_VERSION");
+        assert!(include_str!("../README.md").contains(&format!("[Rust](https://rustup.rs) {rust}")));
+    }
+
+    #[test]
     #[ignore = "opens the default text editor"]
     fn the_licenses_open_in_an_editor() {
         open_licenses().unwrap();

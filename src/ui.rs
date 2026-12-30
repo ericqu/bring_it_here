@@ -1,6 +1,5 @@
 //! The overlay: a search field, the recent items, and the tray of things to bring.
 
-use crate::ops::undo_report;
 use crate::plan::Verb;
 use crate::recent::{self, Item, tilde};
 use crate::session::{Action, Outcome, Runner, Session, Zone, age_label, check_undo, size_label};
@@ -149,30 +148,22 @@ impl Overlay {
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.session.loading = true;
         self.listed_with = self.session.settings.clone();
-        let recent = cx.background_executor().spawn({
-            let settings = self.session.settings.clone();
-            async move { recent::fetch(settings.days.min(2), &settings) }
-        });
-        let settings = self.session.settings.clone();
-        let all = cx.background_executor().spawn(async move {
-            let items = recent::fetch(settings.days, &settings);
-            // Losing the cache only makes the next launch start empty.
-            let _ = recent::save_cache(&items);
-            items
-        });
+        let mut results = recent::load(&self.session.settings);
         // Replacing the task drops one that is still using older settings.
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let fresh = recent.await;
-            let _ = this.update(cx, |this, cx| {
-                this.session.add_items(fresh);
-                this.show_highlighted(cx);
-            });
-            let all = all.await;
-            let _ = this.update(cx, |this, cx| {
-                this.session.loading = false;
-                this.session.set_items(all);
-                this.show_highlighted(cx);
-            });
+            loop {
+                let next = cx.background_executor().spawn(async move { (results.recv(), results) });
+                let (Ok(load), rest) = next.await else { break };
+                results = rest;
+                let is_last = this.update(cx, |this, cx| {
+                    let is_last = this.session.take_load(load);
+                    this.show_highlighted(cx);
+                    is_last
+                });
+                if is_last.unwrap_or(true) {
+                    break;
+                }
+            }
         }));
     }
 
@@ -329,12 +320,12 @@ impl Overlay {
                 })
                 .detach();
             }
-            Action::Undo(operator) => {
-                let work = cx.background_executor().spawn(async move { undo_report(&operator.undo()) });
+            Action::Undo(job) => {
+                let work = cx.background_executor().spawn(async move { job.run() });
                 cx.spawn(async move |this, cx| {
                     let report = work.await;
                     let _ = this.update(cx, |this, cx| {
-                        this.session.undone(&report);
+                        this.session.undone(report);
                         this.reload(cx);
                         cx.notify();
                     });
@@ -471,6 +462,9 @@ impl Overlay {
                     .child(age_label(self.session.clock.now - item.date)),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
+                if this.session.is_running() {
+                    return;
+                }
                 this.session.touched = true;
                 this.session.highlighted = row;
                 this.session.go_to(Zone::List);
@@ -656,11 +650,11 @@ impl Render for Overlay {
                     .text_color(theme.warning)
                     .child(format!("Settings ignored, using the defaults (⌘, to fix): {}", problem.replace('\n', " ")))
             }))
-            .children(self.session.message.is_some().then(|| {
+            .children(Some(self.session.message_lines()).filter(|lines| !lines.is_empty()).map(|lines| {
                 div()
                     .text_xs()
                     .text_color(theme.warning)
-                    .children(self.session.message_lines().into_iter().map(|line| div().truncate().child(line)))
+                    .children(lines.into_iter().map(|line| div().truncate().child(line)))
             }))
             .child(match (self.session.progress(), self.session.confirmation()) {
                 (Some(text), _) => div().text_xs().truncate().child(text),

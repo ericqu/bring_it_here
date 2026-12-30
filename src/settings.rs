@@ -127,7 +127,10 @@ impl Settings {
     }
 
     pub fn needs_confirmation(&self, destination: &Path) -> bool {
-        self.confirm_destinations.iter().any(|path| expand(path) == destination)
+        self.confirm_destinations.iter().map(|path| expand(path)).any(|path| {
+            // The destination has no symlinks in it, but the setting may.
+            path == destination || path.canonicalize().is_ok_and(|path| path == destination)
+        })
     }
 }
 
@@ -308,6 +311,17 @@ mod tests {
         let keys = |value: &serde_json::Value| value.as_object().unwrap().keys().cloned().collect::<BTreeSet<_>>();
         assert_eq!(keys(&schema["properties"]), keys(&file));
         assert_eq!(keys(&schema["properties"]["keybindings"]["properties"]), keys(&file["keybindings"]));
+        assert_eq!(schema["properties"]["search.days"]["maximum"], MAX_DAYS);
+    }
+
+    #[test]
+    fn a_folder_to_confirm_may_be_a_symlink() {
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().canonicalize().unwrap();
+        std::os::unix::fs::symlink(&real, real.join("link")).unwrap();
+        let confirm_destinations = vec![real.join("link").display().to_string()];
+        let settings = Settings { confirm_destinations, ..Settings::default() };
+        assert!(settings.needs_confirmation(&real) && !settings.needs_confirmation(Path::new("/")));
     }
 
     #[test]

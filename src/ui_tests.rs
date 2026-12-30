@@ -411,6 +411,9 @@ fn a_dry_run_never_undoes(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let root = root.path().canonicalize().unwrap();
     let (window, overlay, _) = open_for_real(&root, &["a.txt"], cx);
+    // Nothing was pointed at yet, so the first Enter only asks.
+    press(window, &["enter"], cx);
+    assert!(!root.join("here/a.txt").exists());
     press(window, &["enter"], cx);
     assert!(root.join("here/a.txt").exists());
     overlay.update(cx, |overlay, _| overlay.session.runner.for_real = false);

@@ -1,8 +1,8 @@
 //! The overlay drawn in the terminal, for those who would rather not leave it.
 
-use crate::ops::{Finished, undo_report};
+use crate::ops::Finished;
 use crate::plan::Verb;
-use crate::recent::{self, Item, tilde};
+use crate::recent::{self, Item, Load, tilde};
 use crate::session::{Action, Outcome, Runner, Session, UndoCheck, Zone, age_label, check_undo, size_label};
 use crate::settings::{Store, key_label};
 use ratatui::crossterm::event::{
@@ -12,7 +12,7 @@ use ratatui::crossterm::execute;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 use ratatui::Frame;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -27,8 +27,7 @@ const MODIFIERS: [&str; 5] = ["shift", "ctrl", "option", "cmd", "fn"];
 enum Message {
     Event(io::Result<Event>),
     /// Results of a search for files, with the number of the search.
-    Recent(u32, Vec<Item>),
-    All(u32, Vec<Item>),
+    Load(u32, Load),
     Brought(Vec<Finished>),
     UndoChecked(UndoCheck),
     Undone(String),
@@ -107,16 +106,9 @@ impl Tui {
     fn load(&mut self) {
         self.session.loading = true;
         self.load += 1;
-        let load = self.load;
-        let settings = self.session.settings.clone();
-        self.spawn(move || Message::Recent(load, recent::fetch(settings.days.min(2), &settings)));
-        let settings = self.session.settings.clone();
-        self.spawn(move || {
-            let items = recent::fetch(settings.days, &settings);
-            // Losing the cache only makes the next launch start empty.
-            let _ = recent::save_cache(&items);
-            Message::All(load, items)
-        });
+        let (number, sender) = (self.load, self.sender.clone());
+        let results = recent::load(&self.session.settings);
+        thread::spawn(move || results.into_iter().try_for_each(|load| sender.send(Message::Load(number, load))));
     }
 
     /// Refreshes the list, if it was loaded at all: it is not in tests.
@@ -151,19 +143,15 @@ impl Tui {
                 // Anything else, such as a new size, only needs drawing again.
                 _ => {}
             },
-            Message::Recent(load, items) if load == self.load => self.session.add_items(items),
-            Message::All(load, items) if load == self.load => {
-                self.session.loading = false;
-                self.session.set_items(items);
-            }
-            Message::Recent(..) | Message::All(..) => {}
+            Message::Load(number, load) if number == self.load => drop(self.session.take_load(load)),
+            Message::Load(..) => {}
             Message::Brought(finished) => match self.session.brought(&finished) {
                 Some(outcome) => return Ok(Some(outcome)),
                 None => self.reload(),
             },
             Message::UndoChecked(check) => self.session.show_undo(&check, "^Z"),
             Message::Undone(report) => {
-                self.session.undone(&report);
+                self.session.undone(report);
                 self.reload();
             }
         }
@@ -237,7 +225,7 @@ impl Tui {
             Action::Finish(outcome) => return Some(outcome),
             Action::Bring(job) => self.spawn(move || Message::Brought(job.run())),
             Action::CheckUndo(operator) => self.spawn(move || Message::UndoChecked(check_undo(&operator))),
-            Action::Undo(operator) => self.spawn(move || Message::Undone(undo_report(&operator.undo()))),
+            Action::Undo(job) => self.spawn(move || Message::Undone(job.run())),
         }
         None
     }
@@ -342,7 +330,7 @@ impl Tui {
 
     fn draw_list(&mut self, frame: &mut Frame, area: Rect) {
         if let Some(text) = self.session.empty_text() {
-            frame.render_widget(text.dim(), area);
+            frame.render_widget(Paragraph::new(text.dim()).wrap(Wrap { trim: true }), area);
             return;
         }
         let height = usize::from(area.height);
@@ -401,7 +389,7 @@ impl Tui {
         frame.render_widget(self.session.tray_title().dim(), title);
         if self.session.tray.is_empty() {
             let text = Paragraph::new(self.session.empty_tray_text().dim());
-            frame.render_widget(text.wrap(ratatui::widgets::Wrap { trim: true }), rows);
+            frame.render_widget(text.wrap(Wrap { trim: true }), rows);
             return;
         }
         let mut lines = Vec::new();

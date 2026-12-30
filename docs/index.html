@@ -77,6 +77,7 @@ footer { margin-top: 3.5rem; padding-top: 1.25rem; border-top: 1px solid var(--l
 <li><a href="#search">Search filters</a></li>
 <li><a href="#terminal">In the terminal</a></li>
 <li><a href="#shortcut">Keyboard shortcut</a></li>
+<li><a href="#permissions">Permissions</a></li>
 <li><a href="#settings">Settings</a></li>
 <li><a href="#safety">Safety and undo</a></li>
 <li><a href="#problems">Problems</a></li>
@@ -98,9 +99,9 @@ bring</code></pre>
 <h2 id="install">Install</h2>
 <p>With <a href="https://brew.sh">Homebrew</a>:</p>
 <pre tabindex="0"><code>brew install ericqu/tap/bring</code></pre>
-<p>With <a href="https://rustup.rs">Rust</a> and Apple's command line tools (<code>xcode-select --install</code>):</p>
-<pre tabindex="0"><code>cargo install --locked --git https://github.com/ericqu/bring_it_here</code></pre>
-<p>Both build <code>bring</code> from source, which takes a few minutes. It is developed on Apple silicon with a recent macOS. Intel Macs are untested.</p>
+<p>With <a href="https://rustup.rs">Rust</a> 1.91 or later and Apple's command line tools (<code>xcode-select --install</code>):</p>
+<pre tabindex="0"><code>cargo install --locked --git https://github.com/ericqu/bring_it_here --tag v0.1.0</code></pre>
+<p>Both build <code>bring</code> from source, which takes a few minutes. It is developed on Apple silicon with macOS 27 and tested on macOS 26. Older versions and Intel Macs are untested.</p>
 
 <h2 id="use">Use</h2>
 <p>Type <code>bring</code> in the folder that should receive the files. Choose items with <kbd>Space</kbd>, then press <kbd>Enter</kbd>.</p>
@@ -109,6 +110,7 @@ bring ~/Documents     <span class="n"># bring them to another folder</span>
 bring --tui           <span class="n"># stay in the terminal</span>
 bring --dry-run       <span class="n"># show the plan and change nothing</span>
 bring --undo          <span class="n"># undo the last operation</span>
+bring --forget        <span class="n"># drop the last operation from the undo history</span>
 bring --licenses      <span class="n"># list the software bring is built with</span></code></pre>
 <p>The list holds files and folders from your home folder and connected drives, newest first. It goes back 30 days by default. Items already in the current folder are left out.</p>
 
@@ -121,7 +123,7 @@ bring --licenses      <span class="n"># list the software bring is built with</s
 <tr><td><kbd>⇧</kbd> tapped alone</td><td>Switch the item between Copy and Move</td></tr>
 <tr><td><kbd>⇧↑</kbd> <kbd>⇧↓</kbd></td><td>Choose several items</td></tr>
 <tr><td><kbd>→</kbd> <kbd>←</kbd></td><td>Go to the chosen items, and back</td></tr>
-<tr><td><kbd>Enter</kbd></td><td>Bring everything chosen. With nothing chosen, bring the highlighted item</td></tr>
+<tr><td><kbd>Enter</kbd></td><td>Bring everything chosen. With nothing chosen, bring the highlighted item. A second <kbd>Enter</kbd> is needed right after opening, before you type or move, and when its name is taken</td></tr>
 <tr><td><kbd>Tab</kbd></td><td>In the search field, complete a name or a filter</td></tr>
 <tr><td><kbd>⌘Z</kbd> twice</td><td>Undo the last operation. The search field must be empty</td></tr>
 <tr><td><kbd>⌘,</kbd></td><td>Open the settings</td></tr>
@@ -196,6 +198,16 @@ bring --licenses      <span class="n"># list the software bring is built with</s
 </ol>
 <p>macOS asks for permission the first time <code>bring</code> requests a folder from Finder or Terminal. In VS Code and other editors, type <code>bring</code> in the built-in terminal.</p>
 
+<h2 id="permissions">Permissions</h2>
+<p>macOS asks for these the first time they are needed. They belong to the app that starts <code>bring</code>, such as Terminal or Shortcuts, and are in <strong>System Settings → Privacy &amp; Security</strong>.</p>
+<div class="scroll" tabindex="0">
+<table>
+<tr><th>Permission</th><th>Needed for</th></tr>
+<tr><td>Files &amp; Folders</td><td>Files in Desktop, Documents and Downloads, and on external and network drives</td></tr>
+<tr><td>Automation</td><td><code>bring --front-app</code>, to ask Finder or Terminal for its folder</td></tr>
+</table>
+</div>
+
 <h2 id="settings">Settings</h2>
 <p>Press <kbd>⌘,</kbd> in the window, or edit <code>~/.config/bring_it_here/settings.jsonc</code>. The file is created at the first change, with a schema that gives completion in VS Code. A deleted line goes back to its default.</p>
 <div class="scroll" tabindex="0">
@@ -223,6 +235,7 @@ bring --licenses      <span class="n"># list the software bring is built with</s
 <li>A move to another drive compares every byte before it removes the original. The original stays if anything fails.</li>
 <li>Undoing a move puts the item back. Undoing a copy sends the copy to the Trash. Undo skips an item that has changed since, and says so.</li>
 <li>Undo works after <code>bring</code> has closed, one operation at a time.</li>
+<li>If the last operation cannot be undone, <kbd>⌘Z</kbd> offers to drop it from the undo history. <code>bring --forget</code> does the same. The files stay as they are, and the operation before it can then be undone.</li>
 </ul>
 <p>FAT and exFAT drives have one gap: a file that appears under the same name during the final rename can be overwritten.</p>
 
@@ -232,8 +245,12 @@ bring --licenses      <span class="n"># list the software bring is built with</s
 <ul>
 <li>The file is older than <code>search.days</code>, hidden, or inside a folder listed in <code>search.exclude</code>.</li>
 <li>It is already in the destination folder.</li>
-<li>Its drive has no Spotlight index. <code>mdutil -s /Volumes/Name</code> tells you.</li>
+<li>Its drive has no Spotlight index. <code>mdutil -s /Volumes/Name</code> tells you, and <code>sudo mdutil -i on /Volumes/Name</code> creates one.</li>
 </ul>
+<h3>Recent files cannot be found</h3>
+<p>Spotlight is off for the startup disk. Turn it on with <code>sudo mdutil -i on /</code>. The first index can take hours.</p>
+<h3><code>Operation not permitted</code></h3>
+<p>macOS refused access to a folder or drive. Open <strong>System Settings → Privacy &amp; Security → Files &amp; Folders</strong>, turn on the folder for the app that starts <code>bring</code>, then start <code>bring</code> again.</p>
 <h3>The keyboard shortcut asks for a folder every time</h3>
 <p>Open <strong>System Settings → Privacy &amp; Security → Automation</strong> and turn on Finder and Terminal for Shortcuts or bring, whichever is listed. Apps other than Finder, Terminal and web browsers always open the folder picker.</p>
 <h3><code>bring: command not found</code></h3>

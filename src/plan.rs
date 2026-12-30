@@ -1,6 +1,6 @@
 //! Works out what bringing the tray would do. Nothing here changes any file.
 
-use crate::recent::tilde;
+use crate::recent::{is_bundle_name, shown, tilde};
 use crate::settings::OnCollision;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -45,19 +45,35 @@ pub struct Planned {
 }
 
 pub fn plan(tray: &[(PathBuf, Verb)], destination: &Path, on_collision: OnCollision) -> Vec<Planned> {
+    let real: Vec<_> = tray.iter().map(|(from, _)| real_path(from)).collect();
+    let destination = real_path(destination);
+    let is_inside = |inner: usize, outer: usize| inner != outer && real[inner].starts_with(&real[outer]);
     let mut taken = HashSet::new();
-    tray.iter()
-        .map(|(from, verb)| Planned {
-            from: from.clone(),
-            verb: *verb,
-            step: step(from, tray, destination, on_collision, &mut taken),
-        })
-        .collect()
+    let mut steps: Vec<Option<Step>> = vec![None; tray.len()];
+    for ix in 0..tray.len() {
+        // Folders before what is inside them, which they cover only if they are brought.
+        let mut next: Vec<_> = (0..tray.len()).filter(|other| is_inside(ix, *other)).collect();
+        next.sort_by_key(|other| real[*other].components().count());
+        next.push(ix);
+        for ix in next {
+            if steps[ix].is_none() {
+                let mut brought = (0..tray.len()).filter(|other| matches!(steps[*other], Some(Step::Bring { .. })));
+                steps[ix] = Some(match brought.find(|other| is_inside(ix, *other)) {
+                    Some(folder) => Step::Skip(format!("already inside {}", tilde(&tray[folder].0))),
+                    None => step(&tray[ix].0, &real[ix], &destination, on_collision, &mut taken),
+                });
+            }
+        }
+    }
+    let planned = |((from, verb), step): (&(PathBuf, Verb), Option<Step>)| {
+        Some(Planned { from: from.clone(), verb: *verb, step: step? })
+    };
+    tray.iter().zip(steps).filter_map(planned).collect()
 }
 
 fn step(
     from: &Path,
-    tray: &[(PathBuf, Verb)],
+    real: &Path,
     destination: &Path,
     on_collision: OnCollision,
     taken: &mut HashSet<String>,
@@ -65,7 +81,6 @@ fn step(
     let (Ok(meta), Some(name)) = (fs::symlink_metadata(from), from.file_name()) else {
         return Step::Skip("no longer exists".into());
     };
-    let (real, destination) = (&real_path(from), &real_path(destination));
     // A folder can have two paths, such as `/System/Volumes/Data/Users/…` for
     // `/Users/…`, so the folders themselves are compared too.
     let same = |a: &Path, b: &fs::Metadata| fs::metadata(a).is_ok_and(|a| (a.dev(), a.ino()) == (b.dev(), b.ino()));
@@ -80,9 +95,6 @@ fn step(
     if meta.is_dir() && real.parent().is_none_or(is_drive) {
         return Step::Skip("is a whole drive".into());
     }
-    if let Some((folder, _)) = tray.iter().find(|(other, _)| other != from && real.starts_with(real_path(other))) {
-        return Step::Skip(format!("already inside {}", tilde(folder)));
-    }
     // macOS volumes usually ignore case, so names that differ only by case collide.
     let mut free = |name: &str| {
         fs::symlink_metadata(destination.join(name)).is_err() && taken.insert(name.to_lowercase())
@@ -94,16 +106,26 @@ fn step(
     if on_collision == OnCollision::Skip {
         return Step::Skip("that name is taken".into());
     }
-    Step::Bring { to: destination.join(numbered(&name, meta.is_dir(), free)), renamed: true }
+    match numbered(&name, meta.is_dir(), free) {
+        Some(name) => Step::Bring { to: destination.join(name), renamed: true },
+        None => Step::Skip("no free name was found".into()),
+    }
 }
 
-/// The first of `name 2`, `name 3`… that is free.
-pub fn numbered(name: &str, is_dir: bool, mut free: impl FnMut(&str) -> bool) -> String {
+/// The first of `name 2`, `name 3`… that is free. A name that would get too long loses
+/// the end of its stem. `None` after thousands of taken names.
+pub fn numbered(name: &str, is_dir: bool, mut free: impl FnMut(&str) -> bool) -> Option<String> {
+    /// In UTF-16 units, on the drives that macOS can format.
+    const LONGEST: usize = 255;
     let (stem, extension) = split_name(name, is_dir);
-    (2..)
-        .map(|n| format!("{stem} {n}{extension}"))
+    (2..10_000)
+        .map(|n| {
+            let end = format!(" {n}{extension}");
+            let mut left = LONGEST.saturating_sub(end.encode_utf16().count());
+            let fits = |char: &char| left.checked_sub(char.len_utf16()).map(|rest| left = rest).is_some();
+            stem.chars().take_while(fits).collect::<String>() + &end
+        })
         .find(|name| free(name))
-        .expect("an unbounded range always has a free name")
 }
 
 /// The path without symlinks above the item. The item itself may be a symlink.
@@ -114,10 +136,11 @@ fn real_path(path: &Path) -> PathBuf {
     }
 }
 
-/// `report.pdf` becomes `report` and `.pdf`. Plain folders have no extension.
+/// `report.pdf` becomes `report` and `.pdf`. Of the folders, only bundles such as
+/// `Tool.app` have an extension.
 fn split_name(name: &str, is_dir: bool) -> (&str, &str) {
     match name.rfind('.') {
-        Some(dot) if dot > 0 && (!is_dir || name.ends_with(".app")) => name.split_at(dot),
+        Some(dot) if dot > 0 && (!is_dir || is_bundle_name(Path::new(name))) => name.split_at(dot),
         _ => (name, ""),
     }
 }
@@ -128,7 +151,7 @@ pub fn dry_run_report(steps: &[Planned], destination: &Path) -> String {
         let from = tilde(&planned.from);
         lines.push(match &planned.step {
             Step::Bring { to, renamed } => {
-                let name = to.file_name().unwrap_or_default().to_string_lossy();
+                let name = shown(&to.file_name().unwrap_or_default().to_string_lossy());
                 let note = if *renamed { "  (renamed: that name is taken)" } else { "" };
                 format!("  would {}  {from}  ->  {name}{note}", planned.verb.label().to_lowercase())
             }
@@ -190,9 +213,36 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_covers_what_is_inside_only_if_it_is_brought() {
+        let root = tempfile::tempdir().unwrap();
+        let here = root.path().join("here");
+        touch(&here.join("folder/other.txt"));
+        let inside = touch(&root.path().join("folder/inside.txt"));
+        // The order of choosing does not matter.
+        let tray = [(inside, Verb::Copy), (root.path().join("folder"), Verb::Copy)];
+        let skipped = |on_collision| {
+            let steps = plan(&tray, &here, on_collision);
+            steps.iter().map(|planned| matches!(planned.step, Step::Skip(_))).collect::<Vec<_>>()
+        };
+        assert_eq!(skipped(OnCollision::Rename), [true, false], "the renamed folder brings it");
+        assert_eq!(skipped(OnCollision::Skip), [false, true], "the folder is left, so the file goes alone");
+    }
+
+    #[test]
+    fn numbered_names_fit_and_the_search_for_one_ends() {
+        for letter in ["a", "数", "😀"] {
+            let name = format!("{}.pdf", letter.repeat(251 / letter.encode_utf16().count()));
+            let free = numbered(&name, false, |name| !name.contains(" 2.")).unwrap();
+            assert!(free.ends_with(" 3.pdf") && (254..=255).contains(&free.encode_utf16().count()), "{free}");
+        }
+        assert_eq!(numbered("a.txt", false, |_| false), None);
+    }
+
+    #[test]
     fn folder_names_keep_their_dots() {
         assert_eq!(split_name("v1.2", true), ("v1.2", ""));
         assert_eq!(split_name("Tool.app", true), ("Tool", ".app"));
+        assert_eq!(split_name("Song.logicx", true), ("Song", ".logicx"));
         assert_eq!(split_name("a.tar.gz", false), ("a.tar", ".gz"));
         assert_eq!(split_name(".env", false), (".env", ""));
     }
