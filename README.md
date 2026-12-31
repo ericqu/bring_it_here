@@ -93,7 +93,7 @@ macOS gives permissions to the app that starts `bring`. Terminal and Visual Stud
 
 macOS asks once and remembers the answer. To change it, open the page, find the app that starts `bring` (or `bring` itself), and turn the permission on or off. Then quit that app and open it again.
 
-If a cloud drive cannot be read, a line in `bring` names the drive and the app that needs the permission, with a button that opens Files & Folders.
+If Downloads, Desktop, Documents or a cloud drive cannot be read, a line in `bring` names the place and the app that needs the permission, with a button that opens Files & Folders.
 
 ## Safety
 

@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version can change settings or keys.
 
+## Unreleased
+
+- If macOS does not allow Downloads, Desktop or Documents to be read, `bring` says so and opens the right page of System Settings
+
 ## 0.1.1 - 2026-12-31
 
 - Files in iCloud Drive are listed, including those in the folders of apps such as Pages

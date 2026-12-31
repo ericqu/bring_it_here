@@ -402,10 +402,10 @@ impl SettingsPanel {
                         .default_value(Settings::default().external_drives),
                     ),
                     item(
-                        "Cloud Drives",
-                        "permission privacy icloud onedrive google dropbox access",
+                        "Protected Folders",
+                        "permission privacy downloads desktop documents cloud drives icloud onedrive google dropbox access",
                         format!(
-                            "bring needs permission from macOS to list and copy your files in iCloud Drive and other cloud drives. The permission belongs to the app that starts bring, or to bring itself when a shortcut starts it{}. To give or remove it, find that name under Files & Folders, then reopen the app. To do without a cloud drive, add it to Exclude.",
+                            "bring needs permission from macOS to list and copy your files in Downloads, Desktop, Documents and cloud drives. The permission belongs to the app that starts bring, or to bring itself when a shortcut starts it{}. To give or remove it, find that name under Files & Folders, then reopen the app. To do without one of these places, add it to Exclude.",
                             permission_holder().map(|app| format!(" (now {app})")).unwrap_or_default(),
                         ),
                         SettingField::render(|_, _, _| {

@@ -147,8 +147,8 @@ pub struct Session {
     list_problem: Option<String>,
     /// The drives that were not searched, and why.
     drive_problems: Vec<String>,
-    /// The cloud drives that macOS does not allow to be read.
-    refused_drives: Vec<String>,
+    /// The home folders and cloud drives that macOS does not allow to be read.
+    refused_places: Vec<String>,
     /// The app that has or lacks the permissions.
     permission_holder: Option<String>,
     /// Recent items that are not listed because they are in the destination already.
@@ -182,7 +182,7 @@ impl Session {
             loading: false,
             list_problem: None,
             drive_problems: Vec::new(),
-            refused_drives: Vec::new(),
+            refused_places: Vec::new(),
             permission_holder: None,
             here: Vec::new(),
             asking: false,
@@ -212,7 +212,7 @@ impl Session {
                 if found.home_problem.is_some() { self.add_items(found.items) } else { self.set_items(found.items) }
                 self.list_problem = found.home_problem;
                 self.drive_problems = found.drive_problems;
-                self.refused_drives = found.refused_drives;
+                self.refused_places = found.refused_places;
                 self.permission_holder = found.permission_holder;
                 true
             }
@@ -282,8 +282,13 @@ impl Session {
     /// which few people expect, so the text names that app.
     pub fn refused_text(&self) -> Option<String> {
         let app = self.permission_holder.as_deref().unwrap_or("the app that started bring");
-        let drives = self.refused_drives.join(", ");
-        (!drives.is_empty()).then(|| format!("{drives} is not listed: macOS does not allow {app} to read it."))
+        let (are, them) = match self.refused_places.len() {
+            0 => return None,
+            1 => ("is", "it"),
+            _ => ("are", "them"),
+        };
+        let places = self.refused_places.join(", ");
+        Some(format!("{places} {are} not listed: macOS does not allow {app} to read {them}."))
     }
 
     /// What would match if it were not in the destination already.
@@ -646,7 +651,7 @@ impl Session {
         let hidden = message.lines().count().saturating_sub(SHOWN);
         let more = (hidden > 0).then(|| format!("  … and {hidden} more"));
         let asking = self.asking.then(|| {
-            "If macOS asks about iCloud Drive or another cloud drive: bring needs it to list and copy your files there.".into()
+            "If macOS asks about Downloads, iCloud Drive or another place: bring needs it to list and copy your files there.".into()
         });
         self.list_problem.iter().cloned().chain(asking).chain(message.lines().take(SHOWN).map(String::from)).chain(more).collect()
     }

@@ -186,13 +186,17 @@ fn a_missing_permission_is_explained() {
     world.session.loading = true;
     assert!(!world.session.take_load(Load::Asking));
     assert!(world.session.message_lines()[0].starts_with("If macOS asks"));
-    let refused = || Found { refused_drives: vec!["iCloud Drive".into()], ..Found::default() };
+    let refused = || Found { refused_places: vec!["iCloud Drive".into()], ..Found::default() };
     world.session.take_load(Load::All(refused()));
     assert!(world.session.message_lines().is_empty());
     let text = "iCloud Drive is not listed: macOS does not allow the app that started bring to read it.";
     assert_eq!(world.session.refused_text().unwrap(), text);
     world.session.take_load(Load::All(Found { permission_holder: Some("Terminal".into()), ..refused() }));
     assert!(world.session.refused_text().unwrap().contains("allow Terminal to read it"));
+    let several = vec!["Downloads".into(), "iCloud Drive".into()];
+    world.session.take_load(Load::All(Found { refused_places: several, ..refused() }));
+    let text = "Downloads, iCloud Drive are not listed: macOS does not allow the app that started bring to read them.";
+    assert_eq!(world.session.refused_text().unwrap(), text);
     world.session.take_load(Load::All(Found::default()));
     assert_eq!(world.session.refused_text(), None);
 }

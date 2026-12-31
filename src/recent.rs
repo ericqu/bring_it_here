@@ -13,6 +13,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fs, io, thread};
 
 const CACHE_LIMIT: usize = 500;
+/// Folders of the home folder that macOS protects, each with a permission of its own.
+const PROTECTED: [&str; 3] = ["Downloads", "Desktop", "Documents"];
 /// Folders that macOS presents as a single item.
 const BUNDLES: [&str; 12] = [
     "app", "bundle", "framework", "key", "logicx", "numbers", "pages", "pkg", "photoslibrary",
@@ -124,7 +126,7 @@ fn cloud_place(folder: &Path, library: &Path) -> Option<PathBuf> {
 pub enum Load {
     /// Some of the items, from one drive or a shorter period.
     Part(Vec<Item>),
-    /// The cloud drives take long to open, probably because macOS is asking for permission.
+    /// The protected places take long to open, probably because macOS is asking for permission.
     Asking,
     /// The end of the search.
     All(Found),
@@ -138,8 +140,8 @@ pub struct Found {
     pub home_problem: Option<String>,
     /// The drives that could not be searched, each with the reason.
     pub drive_problems: Vec<String>,
-    /// The cloud drives that macOS does not allow to be read.
-    pub refused_drives: Vec<String>,
+    /// The home folders and cloud drives that macOS does not allow to be read.
+    pub refused_places: Vec<String>,
     /// The app that lacks the permission, if any does and it is known.
     pub permission_holder: Option<String>,
 }
@@ -157,14 +159,14 @@ pub fn load(settings: &Settings) -> Receiver<Load> {
     thread::spawn(move || fetch(Some(few.days.min(2)), &few, |items| part(&quick, items)));
     thread::spawn(move || {
         // Spotlight leaves out what may not be read, so macOS has to ask before the search.
-        let check = || refused_cloud_drives(&library(), &Exclude::new(&all.exclude));
+        let check = || refused_places(&home(), &Exclude::new(&all.exclude));
         let refused = wait_for(check, Duration::from_millis(700), || drop(sender.send(Load::Asking)));
         let days = (!all.all_files).then_some(all.days);
         let mut found = fetch(days, &all, |items| part(&sender, items));
         if !refused.is_empty() {
             found.permission_holder = permission_holder();
         }
-        found.refused_drives = refused;
+        found.refused_places = refused;
         if found.home_problem.is_none() {
             // Losing the cache only makes the next launch start empty.
             let _ = save_cache(&found.items);
@@ -174,22 +176,25 @@ pub fn load(settings: &Settings) -> Receiver<Load> {
     results
 }
 
-/// The cloud drives that macOS keeps from the app that started `bring`.
+/// The home folders and cloud drives that macOS keeps from the app that started `bring`.
 /// Opening one makes macOS ask for permission, the first time.
-fn refused_cloud_drives(library: &Path, exclude: &Exclude) -> Vec<String> {
+fn refused_places(home: &Path, exclude: &Exclude) -> Vec<String> {
+    let library = home.join("Library");
     let icloud = library.join("Mobile Documents");
-    let mut drives = vec![icloud.join("com~apple~CloudDocs")];
+    let mut places: Vec<PathBuf> = PROTECTED.iter().map(|name| home.join(name)).collect();
+    places.push(icloud.join("com~apple~CloudDocs"));
     let others = fs::read_dir(library.join("CloudStorage")).into_iter().flatten().flatten();
-    drives.extend(others.map(|drive| drive.path()));
+    places.extend(others.map(|drive| drive.path()));
     let is_closed = |folder: &Path| {
         let error = fs::read_dir(folder).err();
         error.is_some_and(|error| error.kind() == io::ErrorKind::PermissionDenied)
     };
     // Finder gives access to the folder of its front window alone. If that is iCloud Drive,
     // only the folder above it, with those of the apps, tells whether the rest may be read.
-    let is_refused = |drive: &PathBuf| is_closed(drive) || (drive.starts_with(&icloud) && is_closed(&icloud));
-    let refused = drives.iter().filter(|drive| !exclude.matches(&drive.join("x")) && is_refused(drive));
-    refused.filter_map(|drive| cloud_place(drive, library)).map(|name| shown(&name.display().to_string())).collect()
+    let is_refused = |place: &PathBuf| is_closed(place) || (place.starts_with(&icloud) && is_closed(&icloud));
+    let refused = places.iter().filter(|place| !exclude.matches(&place.join("x")) && is_refused(place));
+    let name = |place: &PathBuf| cloud_place(place, &library).or_else(|| place.file_name().map(PathBuf::from));
+    refused.filter_map(name).map(|name| shown(&name.display().to_string())).collect()
 }
 
 /// Does `work`, and calls `on_wait` if it takes longer than `patience`.
@@ -537,28 +542,50 @@ mod tests {
     #[test]
     fn a_refused_cloud_drive_is_named() {
         // The usual name starts with a dot, and hidden folders are left out.
-        let root = tempfile::Builder::new().prefix("library").tempdir().unwrap();
-        let library = root.path();
+        let root = tempfile::Builder::new().prefix("home").tempdir().unwrap();
+        let home = root.path();
+        let library = &home.join("Library");
         let [icloud, other] = ["Mobile Documents/com~apple~CloudDocs", "CloudStorage/OneDrive-Personal"].map(|path| library.join(path));
         let nothing = Exclude { library: library.into(), paths: vec![], names: vec![] };
-        assert!(refused_cloud_drives(library, &nothing).is_empty(), "no cloud drives");
+        assert!(refused_places(home, &nothing).is_empty(), "no cloud drives");
         for drive in [&icloud, &other] {
             fs::create_dir_all(drive).unwrap();
         }
-        assert!(refused_cloud_drives(library, &nothing).is_empty(), "both may be read");
+        assert!(refused_places(home, &nothing).is_empty(), "both may be read");
         for drive in [&icloud, &other] {
             fs::set_permissions(drive, fs::Permissions::from_mode(0o000)).unwrap();
         }
-        let refused = refused_cloud_drives(library, &nothing);
+        let refused = refused_places(home, &nothing);
         assert_eq!(refused, ["iCloud Drive", "OneDrive-Personal"]);
         fs::set_permissions(&icloud, fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(refused_cloud_drives(library, &nothing), ["OneDrive-Personal"]);
+        assert_eq!(refused_places(home, &nothing), ["OneDrive-Personal"]);
         fs::set_permissions(library.join("Mobile Documents"), fs::Permissions::from_mode(0o300)).unwrap();
-        assert_eq!(refused_cloud_drives(library, &nothing), ["iCloud Drive", "OneDrive-Personal"]);
+        assert_eq!(refused_places(home, &nothing), ["iCloud Drive", "OneDrive-Personal"]);
         let excluded = Exclude { paths: vec![library.join("Mobile Documents")], ..nothing };
-        assert_eq!(refused_cloud_drives(library, &excluded).len(), 1);
+        assert_eq!(refused_places(home, &excluded).len(), 1);
         for folder in [&library.join("Mobile Documents"), &other] {
             fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_refused_home_folder_is_named() {
+        let root = tempfile::Builder::new().prefix("home").tempdir().unwrap();
+        let home = root.path();
+        let nothing = Exclude { library: home.join("Library"), paths: vec![], names: vec![] };
+        let set_mode = |name: &str, mode| fs::set_permissions(home.join(name), fs::Permissions::from_mode(mode)).unwrap();
+        for name in PROTECTED {
+            fs::create_dir(home.join(name)).unwrap();
+        }
+        assert!(refused_places(home, &nothing).is_empty(), "all may be read");
+        set_mode("Downloads", 0o000);
+        assert_eq!(refused_places(home, &nothing), ["Downloads"]);
+        set_mode("Documents", 0o000);
+        assert_eq!(refused_places(home, &nothing), ["Downloads", "Documents"]);
+        let excluded = Exclude { paths: vec![home.join("Documents")], ..nothing };
+        assert_eq!(refused_places(home, &excluded), ["Downloads"]);
+        for name in PROTECTED {
+            set_mode(name, 0o700);
         }
     }
 

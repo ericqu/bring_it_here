@@ -219,7 +219,7 @@ bring --licenses      <span class="n"># list the software bring is built with</s
 </ol>
 <p>macOS asks once and remembers the answer. It may ask again after an update of <code>bring</code>.</p>
 <p>Automation has its own page, <strong>Privacy &amp; Security → Automation</strong>. Finder and Terminal are listed there, below the app that asks for their folder.</p>
-<p>Without access to a cloud drive, <code>bring</code> works as usual, leaves out the files stored there, and shows a line that says so. To hide the line, add the drive to <code>search.exclude</code>: <code>~/Library/Mobile Documents</code> is iCloud Drive.</p>
+<p>Without access to Downloads, Desktop, Documents or a cloud drive, <code>bring</code> works as usual, leaves out the files stored there, and shows a line that says so. To hide the line, add the place to <code>search.exclude</code>: <code>~/Documents</code> is Documents, and <code>~/Library/Mobile Documents</code> is iCloud Drive.</p>
 
 <h2 id="settings">Settings</h2>
 <p>Press <kbd>⌘,</kbd> in the window, or edit <code>~/.config/bring_it_here/settings.jsonc</code>. The file is created at the first change, with a schema that gives completion in VS Code. A deleted line goes back to its default.</p>
@@ -270,8 +270,9 @@ bring --licenses      <span class="n"># list the software bring is built with</s
 <ul>
 <li>The file was added before the period in <code>search.days</code>. <a href="#all-files">List all files</a> to find it.</li>
 <li>It is hidden, or inside a folder listed in <code>search.exclude</code>.</li>
-<li>It is in iCloud Drive or another cloud drive that the app starting <code>bring</code> may not read. <a href="#permissions">Give it permission</a>.</li>
+<li>It is in Downloads, Desktop, Documents or a cloud drive that the app starting <code>bring</code> may not read. <a href="#permissions">Give it permission</a>.</li>
 <li>It is already in the destination folder. The list says so when nothing else matches.</li>
+<li>macOS was updated recently. Spotlight may still be indexing your files, which can take hours. Try again later.</li>
 <li>Its drive has no Spotlight index. <code>mdutil -s /Volumes/Name</code> tells you, and <code>sudo mdutil -i on /Volumes/Name</code> creates one.</li>
 </ul>
 <h3>Recent files cannot be found</h3>
