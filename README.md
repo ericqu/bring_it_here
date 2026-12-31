@@ -30,13 +30,15 @@ With [Homebrew](https://brew.sh):
 brew install ericqu/tap/bring
 ```
 
+This installs a prebuilt `bring` on Apple silicon with macOS 26 or later. On other Macs, Homebrew builds it from source.
+
 With [Rust](https://rustup.rs) 1.91 or later and Apple's command line tools (`xcode-select --install`):
 
 ```sh
 cargo install --locked --git https://github.com/ericqu/bring_it_here --tag v0.1.1
 ```
 
-Both build `bring` from source, which takes a few minutes. It is developed on Apple silicon with macOS 27 and tested on macOS 26. Older versions and Intel Macs are untested.
+Building from source takes a few minutes. `bring` is developed on Apple silicon with macOS 27 and tested on macOS 26. Older versions and Intel Macs are untested.
 
 ## Use
 

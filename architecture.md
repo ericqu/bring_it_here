@@ -238,7 +238,7 @@ Launch-per-invocation is therefore viable. The Spotlight calls must run in the b
 
 ## 8. Distribution
 
-- **Homebrew:** a formula in the personal tap `ericqu/homebrew-tap`, which builds from the source of a release.
+- **Homebrew:** a formula in the personal tap `ericqu/homebrew-tap`, with a prebuilt package for Apple silicon with macOS 26 or later. Elsewhere it builds from the source of a release.
 - **Cargo:** `cargo install --locked --git https://github.com/ericqu/bring_it_here --tag v0.1.1`. The Rust version it needs is in `Cargo.toml`.
 - There is no prebuilt app. Shipping one would need signing and notarization.
 
