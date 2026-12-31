@@ -4,7 +4,7 @@ use crate::ops::{Entry, Fate, Finished, Operator, bring_report, check, forget_re
 use crate::plan::{Planned, Step, Verb, dry_run_report, plan};
 use crate::recent::{Item, Load, shown, sort_recent, tilde};
 use crate::search::{Clock, complete, search};
-use crate::settings::{OnCollision, Settings, key_name};
+use crate::settings::{OnCollision, Recency, Settings, key_name};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -147,6 +147,14 @@ pub struct Session {
     list_problem: Option<String>,
     /// The drives that were not searched, and why.
     drive_problems: Vec<String>,
+    /// The cloud drives that macOS does not allow to be read.
+    refused_drives: Vec<String>,
+    /// The app that has or lacks the permissions.
+    permission_holder: Option<String>,
+    /// Recent items that are not listed because they are in the destination already.
+    here: Vec<Item>,
+    /// Whether macOS is probably asking for permission.
+    asking: bool,
     /// Whether the user searched, moved or clicked to get to the highlighted item. Without
     /// that, it is only where the highlight happens to be.
     pointed: bool,
@@ -174,6 +182,10 @@ impl Session {
             loading: false,
             list_problem: None,
             drive_problems: Vec::new(),
+            refused_drives: Vec::new(),
+            permission_holder: None,
+            here: Vec::new(),
+            asking: false,
             pointed: false,
             clock: Clock::read(),
         };
@@ -190,12 +202,18 @@ impl Session {
                 self.add_items(items);
                 false
             }
+            Load::Asking => {
+                self.asking = true;
+                false
+            }
             Load::All(found) => {
-                self.loading = false;
+                (self.loading, self.asking) = (false, false);
                 // The items listed before are better than none.
                 if found.home_problem.is_some() { self.add_items(found.items) } else { self.set_items(found.items) }
                 self.list_problem = found.home_problem;
                 self.drive_problems = found.drive_problems;
+                self.refused_drives = found.refused_drives;
+                self.permission_holder = found.permission_holder;
                 true
             }
         }
@@ -204,6 +222,7 @@ impl Session {
     /// Adds the first fresh results to the ones already listed.
     fn add_items(&mut self, mut fresh: Vec<Item>) {
         fresh.append(&mut self.items.clone());
+        fresh.append(&mut self.here.clone());
         self.set_items(fresh);
     }
 
@@ -211,9 +230,9 @@ impl Session {
         let before = self.current().map(|item| item.path.clone());
         let keep = before.clone().filter(|_| self.touched);
         // Bringing these would do nothing, or put a folder inside itself.
-        items.retain(|item| {
-            item.path.parent() != Some(&self.destination) && !self.destination.starts_with(&item.path)
-        });
+        items.retain(|item| !self.destination.starts_with(&item.path));
+        self.here = items.extract_if(.., |item| item.path.parent() == Some(&self.destination)).collect();
+        sort_recent(&mut self.here);
         sort_recent(&mut items);
         self.items = items;
         self.refilter(keep.as_deref());
@@ -252,9 +271,42 @@ impl Session {
         match (self.visible.is_empty(), self.loading) {
             (false, _) => None,
             (true, true) => Some("Looking for recent files…".into()),
-            (true, false) if self.drive_problems.is_empty() => Some("Nothing matches".into()),
-            (true, false) => Some(format!("Nothing matches. {}", self.drive_problems.join(" "))),
+            (true, false) => {
+                let reasons = self.here_text().into_iter().chain(self.period_text()).chain(self.drive_problems.iter().cloned());
+                Some(["Nothing matches.".to_string()].into_iter().chain(reasons).collect::<Vec<_>>().join("\n"))
+            }
         }
+    }
+
+    /// What is missing for lack of permission. It belongs to the app that started `bring`,
+    /// which few people expect, so the text names that app.
+    pub fn refused_text(&self) -> Option<String> {
+        let app = self.permission_holder.as_deref().unwrap_or("the app that started bring");
+        let drives = self.refused_drives.join(", ");
+        (!drives.is_empty()).then(|| format!("{drives} is not listed: macOS does not allow {app} to read it."))
+    }
+
+    /// What would match if it were not in the destination already.
+    fn here_text(&self) -> Option<String> {
+        match search(&self.here, &self.query, self.clock).as_slice() {
+            [] => None,
+            [one] => Some(format!("{} is already in this folder.", shown(&self.here[*one].name))),
+            several => Some(format!("{} recent items that match are already in this folder.", several.len())),
+        }
+    }
+
+    /// Which files are listed, unless all are.
+    fn period_text(&self) -> Option<String> {
+        let settings = &self.settings;
+        let verb = match settings.recency {
+            Recency::DateAdded => "added",
+            Recency::DateModified => "modified",
+            Recency::DateCreated => "created",
+        };
+        let period = if settings.days == 1 { "day".into() } else { format!("{} days", settings.days) };
+        (!settings.all_files).then(|| {
+            format!("Only files {verb} in the last {period} are listed. To list all files, change the search settings.")
+        })
     }
 
     // ---- Keys ----
@@ -593,7 +645,10 @@ impl Session {
         let message = self.message.as_deref().unwrap_or_default();
         let hidden = message.lines().count().saturating_sub(SHOWN);
         let more = (hidden > 0).then(|| format!("  … and {hidden} more"));
-        self.list_problem.iter().cloned().chain(message.lines().take(SHOWN).map(String::from)).chain(more).collect()
+        let asking = self.asking.then(|| {
+            "If macOS asks about iCloud Drive or another cloud drive: bring needs it to list and copy your files there.".into()
+        });
+        self.list_problem.iter().cloned().chain(asking).chain(message.lines().take(SHOWN).map(String::from)).chain(more).collect()
     }
 }
 

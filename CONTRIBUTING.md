@@ -25,7 +25,7 @@ cargo test --lib ops -- --ignored     # disk images and the real Trash; run it a
 - To redraw the picture in the README from sample files:
 
   ```sh
-  cargo run --example snapshot docs/overlay.png 860 460 down space down shift-down down right down shift left
+  cargo run --example snapshot docs/overlay.png 860 340
   ```
 
 The help page is one hand-written file, `docs/index.html`.

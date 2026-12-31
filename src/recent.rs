@@ -1,5 +1,6 @@
 //! Finds recent files and folders, using Spotlight and a small on-disk cache.
 
+use crate::front::permission_holder;
 use crate::settings::{Recency, Settings, expand};
 use std::ffi::{CString, OsStr};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -35,7 +36,9 @@ impl Item {
     pub fn read(path: PathBuf, recency: Recency) -> Option<Self> {
         let meta = fs::symlink_metadata(&path).ok()?;
         let modified = unix(meta.modified());
-        let added = date_added(&path).unwrap_or(modified);
+        let created = unix(meta.created());
+        // macOS dates some files, such as those from an older Mac, as added in 1970.
+        let added = date_added(&path).unwrap_or(modified).max(created);
         Some(Self {
             name: path.file_name()?.to_string_lossy().into_owned(),
             is_dir: meta.is_dir(),
@@ -44,7 +47,7 @@ impl Item {
             date: match recency {
                 Recency::DateAdded => added,
                 Recency::DateModified => modified,
-                Recency::DateCreated => unix(meta.created()),
+                Recency::DateCreated => created,
             },
             path,
         })
@@ -80,10 +83,49 @@ pub fn tilde(path: &Path) -> String {
     }
 }
 
+/// A folder as the list names it: like `tilde`, with cloud drives as Finder shows them.
+pub fn place(folder: &Path) -> String {
+    let in_cloud = cloud_place(folder, &library());
+    in_cloud.map_or_else(|| tilde(folder), |place| shown(&place.display().to_string()))
+}
+
+fn library() -> PathBuf {
+    home().join("Library")
+}
+
+/// Where Finder shows a folder of a cloud drive, all of which macOS stores in `~/Library`:
+/// - `CloudStorage/OneDrive-Personal/Letters` is `OneDrive-Personal/Letters`. Google Drive,
+///   Dropbox and others are there too, with a folder for each account.
+/// - `Mobile Documents/com~apple~Pages/Documents/Letters` is `iCloud Drive/Pages/Letters`.
+///
+/// `None` for anything else, such as the data an app keeps in iCloud for itself.
+fn cloud_place(folder: &Path, library: &Path) -> Option<PathBuf> {
+    let mut parts = folder.strip_prefix(library).ok()?.iter();
+    let mut place = PathBuf::new();
+    match parts.next()?.to_str()? {
+        "CloudStorage" => place.push(parts.next()?),
+        "Mobile Documents" => {
+            place.push("iCloud Drive");
+            let owner = parts.next()?.to_str()?;
+            if owner != "com~apple~CloudDocs" {
+                if parts.next()? != "Documents" {
+                    return None;
+                }
+                place.push(owner.rsplit('~').next()?);
+            }
+        }
+        _ => return None,
+    }
+    place.extend(parts);
+    Some(place)
+}
+
 /// Results of a search for files, as they come in.
 pub enum Load {
     /// Some of the items, from one drive or a shorter period.
     Part(Vec<Item>),
+    /// The cloud drives take long to open, probably because macOS is asking for permission.
+    Asking,
     /// The end of the search.
     All(Found),
 }
@@ -96,6 +138,10 @@ pub struct Found {
     pub home_problem: Option<String>,
     /// The drives that could not be searched, each with the reason.
     pub drive_problems: Vec<String>,
+    /// The cloud drives that macOS does not allow to be read.
+    pub refused_drives: Vec<String>,
+    /// The app that lacks the permission, if any does and it is known.
+    pub permission_holder: Option<String>,
 }
 
 /// How long the drives may still take once the home folder is done.
@@ -108,9 +154,17 @@ pub fn load(settings: &Settings) -> Receiver<Load> {
     let part = |sender: &Sender<Load>, items| drop(sender.send(Load::Part(items)));
     let (quick, few) = (sender.clone(), Arc::new(settings.clone()));
     let all = few.clone();
-    thread::spawn(move || fetch(few.days.min(2), &few, |items| part(&quick, items)));
+    thread::spawn(move || fetch(Some(few.days.min(2)), &few, |items| part(&quick, items)));
     thread::spawn(move || {
-        let found = fetch(all.days, &all, |items| part(&sender, items));
+        // Spotlight leaves out what may not be read, so macOS has to ask before the search.
+        let check = || refused_cloud_drives(&library(), &Exclude::new(&all.exclude));
+        let refused = wait_for(check, Duration::from_millis(700), || drop(sender.send(Load::Asking)));
+        let days = (!all.all_files).then_some(all.days);
+        let mut found = fetch(days, &all, |items| part(&sender, items));
+        if !refused.is_empty() {
+            found.permission_holder = permission_holder();
+        }
+        found.refused_drives = refused;
         if found.home_problem.is_none() {
             // Losing the cache only makes the next launch start empty.
             let _ = save_cache(&found.items);
@@ -120,14 +174,48 @@ pub fn load(settings: &Settings) -> Receiver<Load> {
     results
 }
 
-/// Items from the last `days` days. Each drive's go to `on_part` as soon as it answers.
-fn fetch(days: u32, settings: &Arc<Settings>, on_part: impl FnMut(Vec<Item>)) -> Found {
+/// The cloud drives that macOS keeps from the app that started `bring`.
+/// Opening one makes macOS ask for permission, the first time.
+fn refused_cloud_drives(library: &Path, exclude: &Exclude) -> Vec<String> {
+    let icloud = library.join("Mobile Documents");
+    let mut drives = vec![icloud.join("com~apple~CloudDocs")];
+    let others = fs::read_dir(library.join("CloudStorage")).into_iter().flatten().flatten();
+    drives.extend(others.map(|drive| drive.path()));
+    let is_closed = |folder: &Path| {
+        let error = fs::read_dir(folder).err();
+        error.is_some_and(|error| error.kind() == io::ErrorKind::PermissionDenied)
+    };
+    // Finder gives access to the folder of its front window alone. If that is iCloud Drive,
+    // only the folder above it, with those of the apps, tells whether the rest may be read.
+    let is_refused = |drive: &PathBuf| is_closed(drive) || (drive.starts_with(&icloud) && is_closed(&icloud));
+    let refused = drives.iter().filter(|drive| !exclude.matches(&drive.join("x")) && is_refused(drive));
+    refused.filter_map(|drive| cloud_place(drive, library)).map(|name| shown(&name.display().to_string())).collect()
+}
+
+/// Does `work`, and calls `on_wait` if it takes longer than `patience`.
+fn wait_for<T: Send>(work: impl FnOnce() -> T + Send, patience: Duration, on_wait: impl FnOnce()) -> T {
+    thread::scope(|scope| {
+        let (done, result) = mpsc::channel();
+        scope.spawn(move || done.send(work()));
+        let result = result.recv_timeout(patience).or_else(|_| {
+            on_wait();
+            result.recv()
+        });
+        result.expect("the work does not panic")
+    })
+}
+
+/// Items from the last `days` days, or all of them. Each drive's go to `on_part` as soon as it answers.
+fn fetch(days: Option<u32>, settings: &Arc<Settings>, on_part: impl FnMut(Vec<Item>)) -> Found {
     let attribute = match settings.recency {
         Recency::DateAdded => "kMDItemDateAdded",
         Recency::DateModified => "kMDItemFSContentChangeDate",
         Recency::DateCreated => "kMDItemFSCreationDate",
     };
-    let query = format!("{attribute} >= $time.today(-{days})");
+    let query = match days {
+        Some(days) => format!("{attribute} >= $time.today(-{days})"),
+        None => "kMDItemContentTypeTree == \"public.item\"".into(),
+    };
     let exclude = Exclude::new(&settings.exclude);
     let recency = settings.recency;
     let search = move |root: &Path| {
@@ -248,7 +336,9 @@ pub fn is_bundle_name(path: &Path) -> bool {
 }
 
 /// Leaves out hidden paths, anything inside a bundle, and the user's exclusions.
+/// Excluding `~/Library` keeps the cloud drives, which macOS stores there.
 struct Exclude {
+    library: PathBuf,
     paths: Vec<PathBuf>,
     names: Vec<String>,
 }
@@ -257,11 +347,13 @@ impl Exclude {
     fn new(patterns: &[String]) -> Self {
         let (paths, names): (Vec<_>, Vec<_>) =
             patterns.iter().cloned().partition(|pattern| pattern.starts_with(['~', '/']));
-        Self { paths: paths.iter().map(|path| expand(path)).collect(), names }
+        let paths = paths.iter().map(|path| expand(path)).collect();
+        Self { library: library(), paths, names }
     }
 
     fn matches(&self, path: &Path) -> bool {
-        self.paths.iter().any(|excluded| path.starts_with(excluded))
+        let in_cloud = path.parent().is_some_and(|folder| cloud_place(folder, &self.library).is_some());
+        self.paths.iter().any(|excluded| path.starts_with(excluded) && !(in_cloud && *excluded == self.library))
             || path.components().any(|part| match part {
                 Component::Normal(name) => {
                     name.as_bytes().starts_with(b".") || self.names.iter().any(|excluded| name == excluded.as_str())
@@ -369,6 +461,8 @@ pub fn replace_file(file: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::macos::fs::FileTimesExt;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn noise_is_excluded() {
@@ -385,6 +479,110 @@ mod tests {
         for wanted in ["/Users/me/Downloads/Tool.app", "/Users/me/targets/plan.md", "/Volumes/USB/Library/a.pdf"] {
             assert!(!exclude.matches(Path::new(wanted)), "{wanted}");
         }
+    }
+
+    #[test]
+    fn cloud_drives_are_searched_although_they_are_in_the_library() {
+        let exclude = Exclude::new(&["~/Library", "node_modules"].map(String::from));
+        for wanted in [
+            "Mobile Documents/com~apple~CloudDocs/Budget.xlsx",
+            "Mobile Documents/com~apple~CloudDocs/Trips/2026/plan.pdf",
+            "Mobile Documents/com~apple~Pages/Documents/Letter.pages",
+            "Mobile Documents/iCloud~md~obsidian/Documents/Vault/note.md",
+            "CloudStorage/OneDrive-Personal/Budget.xlsx",
+            "CloudStorage/GoogleDrive-me@example.com/My Drive/plan.pdf",
+            "CloudStorage/Dropbox/Trips/plan.pdf",
+        ] {
+            assert!(!exclude.matches(&library().join(wanted)), "{wanted}");
+        }
+        for noisy in [
+            "Caches/x",
+            "Mobile Documents/com~apple~CloudDocs",
+            "Mobile Documents/com~apple~CloudDocs/.Trash/old.pdf",
+            "Mobile Documents/com~apple~CloudDocs/site/node_modules/a.js",
+            "Mobile Documents/com~apple~Pages/Documents",
+            "Mobile Documents/com~apple~Pages/Documents/Letter.pages/Data/image.png",
+            "Mobile Documents/iCloud~com~example/store.sqlite",
+            "Mobile Documents/iCloud~com~example/Data/store.sqlite",
+            "CloudStorage/OneDrive-Personal",
+            "CloudStorage/GoogleDrive-me@example.com/.Trash/old.pdf",
+        ] {
+            assert!(exclude.matches(&library().join(noisy)), "{noisy}");
+        }
+    }
+
+    #[test]
+    fn a_cloud_drive_can_be_excluded() {
+        let exclude = Exclude::new(&["~/Library", "~/Library/Mobile Documents"].map(String::from));
+        assert!(exclude.matches(&library().join("Mobile Documents/com~apple~CloudDocs/Budget.xlsx")));
+        assert!(!exclude.matches(&library().join("CloudStorage/OneDrive-Personal/Budget.xlsx")));
+    }
+
+    #[test]
+    fn cloud_folders_are_named_as_in_finder() {
+        for (folder, name) in [
+            ("Mobile Documents/com~apple~CloudDocs", "iCloud Drive"),
+            ("Mobile Documents/com~apple~CloudDocs/Trips", "iCloud Drive/Trips"),
+            ("Mobile Documents/com~apple~Pages/Documents", "iCloud Drive/Pages"),
+            ("Mobile Documents/com~apple~Pages/Documents/Letters", "iCloud Drive/Pages/Letters"),
+            ("CloudStorage/OneDrive-Personal/Letters", "OneDrive-Personal/Letters"),
+            ("Caches", "~/Library/Caches"),
+        ] {
+            assert_eq!(place(&library().join(folder)), name);
+        }
+        assert_eq!(place(&home().join("Downloads")), "~/Downloads");
+        assert_eq!(place(Path::new("/Volumes/USB")), "/Volumes/USB");
+    }
+
+    #[test]
+    fn a_refused_cloud_drive_is_named() {
+        // The usual name starts with a dot, and hidden folders are left out.
+        let root = tempfile::Builder::new().prefix("library").tempdir().unwrap();
+        let library = root.path();
+        let [icloud, other] = ["Mobile Documents/com~apple~CloudDocs", "CloudStorage/OneDrive-Personal"].map(|path| library.join(path));
+        let nothing = Exclude { library: library.into(), paths: vec![], names: vec![] };
+        assert!(refused_cloud_drives(library, &nothing).is_empty(), "no cloud drives");
+        for drive in [&icloud, &other] {
+            fs::create_dir_all(drive).unwrap();
+        }
+        assert!(refused_cloud_drives(library, &nothing).is_empty(), "both may be read");
+        for drive in [&icloud, &other] {
+            fs::set_permissions(drive, fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        let refused = refused_cloud_drives(library, &nothing);
+        assert_eq!(refused, ["iCloud Drive", "OneDrive-Personal"]);
+        fs::set_permissions(&icloud, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(refused_cloud_drives(library, &nothing), ["OneDrive-Personal"]);
+        fs::set_permissions(library.join("Mobile Documents"), fs::Permissions::from_mode(0o300)).unwrap();
+        assert_eq!(refused_cloud_drives(library, &nothing), ["iCloud Drive", "OneDrive-Personal"]);
+        let excluded = Exclude { paths: vec![library.join("Mobile Documents")], ..nothing };
+        assert_eq!(refused_cloud_drives(library, &excluded).len(), 1);
+        for folder in [&library.join("Mobile Documents"), &other] {
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_long_wait_is_announced_once_and_keeps_the_result() {
+        let mut waited = 0;
+        assert_eq!(wait_for(|| 1, Duration::from_secs(60), || waited += 1), 1);
+        assert_eq!(waited, 0);
+        let slow = || {
+            thread::sleep(Duration::from_millis(50));
+            2
+        };
+        assert_eq!(wait_for(slow, Duration::ZERO, || waited += 1), 2);
+        assert_eq!(waited, 1);
+    }
+
+    #[test]
+    fn a_file_is_added_when_it_is_created_at_the_earliest() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("a");
+        let file = fs::File::create(&path).unwrap();
+        let created = SystemTime::now() + Duration::from_secs(1000);
+        file.set_times(fs::FileTimes::new().set_created(created)).unwrap();
+        assert_eq!(Item::read(path, Recency::DateAdded).unwrap().added, unix(Ok(created)));
     }
 
     #[test]

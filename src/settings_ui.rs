@@ -1,7 +1,8 @@
 //! The settings screen: categories on the left, searchable, saved as you change them.
 
 use crate::about;
-use crate::settings::{FONT_SIZES, MAX_DAYS, Settings, Store, key_label, key_name};
+use crate::front::permission_holder;
+use crate::settings::{FONT_SIZES, MAX_DAYS, PRIVACY_SETTINGS, Settings, Store, key_label, key_name};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::setting::{
@@ -281,6 +282,7 @@ impl SettingsPanel {
     }
 
     fn pages(&self, cx: &mut Context<Self>) -> Vec<SettingPage> {
+        let all_files = (self.store.clone(), self.store.clone());
         let drives = (self.store.clone(), self.store.clone());
         let browser = (self.store.clone(), self.store.clone());
         let terminal = (self.store.clone(), self.store.clone());
@@ -376,6 +378,18 @@ impl SettingsPanel {
                         ),
                     ),
                     item(
+                        "All Files",
+                        "search.allFiles age old everything",
+                        "List every file, whatever its age, and ignore Days. The newest still appear first, but the complete list takes about three times as long.",
+                        SettingField::switch(
+                            move |cx| all_files.0.read(cx).settings.all_files,
+                            move |on, cx| {
+                                all_files.1.update(cx, |store, cx| store.edit(|settings| settings.all_files = on, cx))
+                            },
+                        )
+                        .default_value(Settings::default().all_files),
+                    ),
+                    item(
                         "External Drives",
                         "search.externalDrives volumes usb",
                         "Also look on connected drives.",
@@ -388,9 +402,23 @@ impl SettingsPanel {
                         .default_value(Settings::default().external_drives),
                     ),
                     item(
+                        "Cloud Drives",
+                        "permission privacy icloud onedrive google dropbox access",
+                        format!(
+                            "bring needs permission from macOS to list and copy your files in iCloud Drive and other cloud drives. The permission belongs to the app that starts bring, or to bring itself when a shortcut starts it{}. To give or remove it, find that name under Files & Folders, then reopen the app. To do without a cloud drive, add it to Exclude.",
+                            permission_holder().map(|app| format!(" (now {app})")).unwrap_or_default(),
+                        ),
+                        SettingField::render(|_, _, _| {
+                            Button::new("privacy-settings")
+                                .small()
+                                .label("Open Privacy Settings")
+                                .on_click(|_, _, cx| cx.open_url(PRIVACY_SETTINGS))
+                        }),
+                    ),
+                    item(
                         "Exclude",
                         "search.exclude ignore hidden",
-                        "Folders to leave out: a path, or a name to leave out everywhere. Hidden files are always left out.",
+                        "Folders to leave out: a path, or a name to leave out everywhere. ~/Library keeps cloud drives. Hidden files are always left out.",
                         self.list(ListSetting::Exclude, cx),
                     )
                     .layout(Axis::Vertical),
@@ -547,10 +575,10 @@ impl Render for SettingsPanel {
 fn item(
     title: &'static str,
     keywords: &'static str,
-    description: &'static str,
+    description: impl Into<SharedString>,
     field: impl gpui_kit::component::setting::AnySettingField + 'static,
 ) -> SettingItem {
-    SettingItem::new(title, field).description(description).keywords([keywords])
+    SettingItem::new(title, field).description(description.into()).keywords([keywords])
 }
 
 fn options(names: &[(&'static str, &'static str)]) -> Vec<(SharedString, SharedString)> {

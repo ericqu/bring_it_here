@@ -24,10 +24,16 @@
   // How many days back to look.
   "search.days": 30,
 
+  // List every file, whatever its age, and ignore search.days. The newest still
+  // appear first, but the complete list takes about three times as long.
+  "search.allFiles": false,
+
   // Also look on connected external drives.
   "search.externalDrives": true,
 
   // Folders to leave out: a path, or a name to leave out everywhere.
+  // "~/Library" keeps the cloud drives stored there. To leave those out too, add
+  // "~/Library/Mobile Documents" (iCloud Drive) or "~/Library/CloudStorage" (the others).
   // Hidden files and folders are always left out.
   "search.exclude": ["~/Library", "node_modules", "target"],
 

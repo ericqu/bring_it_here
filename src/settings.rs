@@ -14,6 +14,9 @@ use std::{fs, io};
 const DEFAULT_TEXT: &str = include_str!("settings.default.jsonc");
 const SCHEMA: &str = include_str!("settings.schema.json");
 pub const MAX_DAYS: u32 = 3650;
+/// Opens System Settings where access to iCloud Drive and other places is given and removed.
+pub const PRIVACY_SETTINGS: &str =
+    "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders";
 pub const FONT_SIZES: std::ops::RangeInclusive<f64> = 10.0..=20.0;
 /// Keys with a fixed meaning in the overlay.
 const RESERVED: [&str; 8] = ["enter", "escape", "tab", "up", "down", "left", "right", "backspace"];
@@ -48,6 +51,9 @@ pub struct Settings {
     pub terminal_interface: bool,
     #[serde(rename = "search.days")]
     pub days: u32,
+    /// List every file, whatever its age, instead of those of the last `days` days.
+    #[serde(rename = "search.allFiles")]
+    pub all_files: bool,
     #[serde(rename = "search.externalDrives")]
     pub external_drives: bool,
     #[serde(rename = "search.exclude")]
@@ -82,6 +88,7 @@ impl Default for Settings {
             browser_folder: "~/Downloads".into(),
             terminal_interface: false,
             days: 30,
+            all_files: false,
             external_drives: true,
             exclude: ["~/Library", "node_modules", "target"].map(String::from).into(),
             font_family: "system".into(),

@@ -54,10 +54,11 @@ A macOS Shortcut with one *Run Shell Script* action, and a keyboard shortcut of 
 ## 3. Finding files
 
 - **Contents:** files and folders. Bundles such as `.app` count as one item.
-- **Scope:** the home folder and external drives, minus noise (`~/Library`, `.git`, `node_modules`, `target`). The exclusions are configurable.
-- **Order:** most recent first, by **date added** by default. Configurable.
+- **Scope:** the home folder and external drives, minus noise (`~/Library`, `.git`, `node_modules`, `target`). The exclusions are configurable. Cloud drives are searched although macOS stores them in `~/Library`: `CloudStorage` (OneDrive, Google Drive, Dropbox and others) and the parts of `Mobile Documents` (iCloud Drive) that Finder shows. Spotlight decides which of their files are found, and leaves out those that the app starting `bring` may not read. The search therefore opens each cloud drive first, which makes macOS ask for permission. For iCloud Drive it also opens `Mobile Documents`, the folder above it, because macOS can allow a single folder and refuse the rest. A line explains why while macOS asks. After a refusal, a line names the drive and the app that lacks the permission, with a shortcut to System Settings. macOS counts `bring` itself as that app when a keyboard shortcut starts it. Excluding the drive removes the line.
+- **Order:** most recent first, by **date added** by default. Configurable. macOS dates some files as added in 1970; the date of creation then counts.
+- **Period:** the last 30 days by default, or all files. An empty list says which period it covers.
 - **Cache first:** the previous results appear immediately, then the last 2 days, then the last 30 days. Each drive's results appear when it answers. Once the home folder is done, the drives have 15 seconds left. Entries that no longer exist are dropped. Until the first key or click the highlight stays on the newest item; after that, new results never move it to another item.
-- **Left out:** items already in the destination, and folders that contain it.
+- **Left out:** items already in the destination, and folders that contain it. When nothing else matches, the list says that the item is already there.
 - **Unindexed drives:** external drives are often not indexed by Spotlight. The list names them when nothing matches. If the startup disk itself cannot be searched, the overlay says so and keeps the previous results. Scanning unindexed drives directly is not done.
 
 ### Search
@@ -185,6 +186,7 @@ The screen edits `~/.config/bring_it_here/settings.jsonc`, a commented JSON file
   "browserFolder": "~/Downloads", // the destination in web browsers
   "terminalInterface": false,     // true: stay in the terminal when launched from one
   "search.days": 30,
+  "search.allFiles": false,       // true: ignore search.days
   "search.externalDrives": true,
   "search.exclude": ["~/Library", "node_modules", "target"],
   "fontFamily": "system",         // SF Pro, or any installed font
@@ -226,6 +228,8 @@ Release build of a small `gpui-kit` 1.1.0 overlay: focused search field and a 20
 | Prototype: last 2 days, with file details | 0.7–1.1 s |
 | Prototype: last 30 days, with file details | 2.8 s |
 | Prototype: loading 500 cached items | 3 ms |
+| 0.1.1, last 30 days: first results, complete list (6,300 items) | 2.4 s, 4.9 s |
+| 0.1.1, all files: first results, complete list (101,400 items) | 2.3 s, 15 s |
 | Asking Finder for its front folder, warm | about 0.24 s |
 
 Launch-per-invocation is therefore viable. The Spotlight calls must run in the background, after the window opens. Finder is asked while the app starts, and the window opens when it has answered. Not yet measured: the time a hotkey launcher adds, and launch after a reboot.
@@ -235,7 +239,7 @@ Launch-per-invocation is therefore viable. The Spotlight calls must run in the b
 ## 8. Distribution
 
 - **Homebrew:** a formula in the personal tap `ericqu/homebrew-tap`, which builds from the source of a release.
-- **Cargo:** `cargo install --locked --git https://github.com/ericqu/bring_it_here --tag v0.1.0`. The Rust version it needs is in `Cargo.toml`.
+- **Cargo:** `cargo install --locked --git https://github.com/ericqu/bring_it_here --tag v0.1.1`. The Rust version it needs is in `Cargo.toml`.
 - There is no prebuilt app. Shipping one would need signing and notarization.
 
 A built program must come with the notices of its libraries. `licenses/generate.sh` collects them in `THIRD_PARTY_LICENSES`, which is part of the program. It is read only when asked for, so it adds nothing to the launch. CI fails if the list is out of date.

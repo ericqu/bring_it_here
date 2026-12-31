@@ -1,9 +1,9 @@
 [package]
 name = "bring_it_here"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.91"
-description = "Pull recent files and folders to where you are"
+description = "Collect recent files from across your Mac into one folder"
 license = "MIT"
 homepage = "https://ericqu.github.io/bring_it_here/"
 repository = "https://github.com/ericqu/bring_it_here"

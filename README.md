@@ -4,13 +4,16 @@
 [![Release](https://img.shields.io/github/v/release/ericqu/bring_it_here)](https://github.com/ericqu/bring_it_here/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Pull recent files and folders to where you are, from the keyboard. For macOS.
+`bring` collects recent files from across your Mac into one folder.
 
-You are in a folder and need the PDF you just downloaded. Type `bring`, pick it from the list of recent files, and press `Enter`. The file is copied or moved into the folder.
+Mac apps save files in different places. Browser downloads go to Downloads, screenshots to the Desktop, and documents to whichever folder you last used in each app. To send five of them by email or share them as one folder, you first have to find each one in Finder.
 
-![The bring window: recent files on the left, the items chosen on the right](docs/overlay.png)
+With `bring`, you go to the folder that should receive them and pick the files from a single list, newest first. Each one is copied or moved there.
 
-- Lists recent files from your home folder and connected drives, found with Spotlight
+![The bring window: a search for kitchen finds four recent files in four folders, all chosen for one folder](docs/overlay.png)
+
+- Lists recent files and folders from your home folder, iCloud Drive and connected drives, found with Spotlight
+- Covers the last 30 days, or [all your files](https://ericqu.github.io/bring_it_here/#all-files) with a setting
 - Filters by type, size, date and name as you type
 - Copies or moves, chosen for each item
 - Shows the new name before it runs when a name is already taken
@@ -30,7 +33,7 @@ brew install ericqu/tap/bring
 With [Rust](https://rustup.rs) 1.91 or later and Apple's command line tools (`xcode-select --install`):
 
 ```sh
-cargo install --locked --git https://github.com/ericqu/bring_it_here --tag v0.1.0
+cargo install --locked --git https://github.com/ericqu/bring_it_here --tag v0.1.1
 ```
 
 Both build `bring` from source, which takes a few minutes. It is developed on Apple silicon with macOS 27 and tested on macOS 26. Older versions and Intel Macs are untested.
@@ -45,7 +48,7 @@ bring --dry-run       # show the plan and change nothing
 bring --undo          # undo the last operation
 ```
 
-The first time, macOS asks whether your terminal may access folders such as Downloads. [The help lists the permissions](https://ericqu.github.io/bring_it_here/#permissions).
+The first time, macOS asks whether your terminal may access places such as Downloads and iCloud Drive. Allow the ones whose files you want listed. [Permissions](#permissions) has the details.
 
 Typing searches. `↓` goes to the list, where these keys apply:
 
@@ -62,7 +65,33 @@ Search filters combine with ordinary words: `invoice type:pdf >10mb added:today`
 
 ## Open it with a keyboard shortcut
 
-`bring --front-app` uses the folder of the app you are in: the front Finder window, the front Terminal tab, or `~/Downloads` for a web browser. The macOS Shortcuts app provides the hotkey. [The help explains the setup](https://ericqu.github.io/bring_it_here/#shortcut).
+`bring --front-app` uses the folder of the app you are in: the front Finder window, the front Terminal tab, or `~/Downloads` for a web browser. For any other app, a folder picker opens.
+
+The macOS Shortcuts app provides the hotkey:
+
+1. Run `which bring` in a terminal and note the path.
+2. In Shortcuts, open **Settings → Advanced** and turn on **Allow Running Scripts**.
+3. Create a shortcut with one **Run Shell Script** action. Use the path from step 1:
+
+   ```sh
+   /opt/homebrew/bin/bring --front-app >/dev/null 2>&1 &
+   ```
+
+4. In the shortcut's details, choose **Add Keyboard Shortcut** and press the keys you want.
+5. Open a Finder window and press the keys. Allow `bring` to control Finder, then to access iCloud Drive and the other places macOS asks about.
+
+## Permissions
+
+macOS gives permissions to the app that starts `bring`. Terminal and Visual Studio Code each need their own. With a keyboard shortcut, they belong to `bring` itself, even if your terminal already has them.
+
+| Page in System Settings → Privacy & Security | What it allows |
+|---|---|
+| **Files & Folders** | Listing and copying your files in Downloads, Desktop, Documents, cloud drives and external drives |
+| **Automation** | Asking Finder or Terminal which folder is open, for `bring --front-app` |
+
+macOS asks once and remembers the answer. To change it, open the page, find the app that starts `bring` (or `bring` itself), and turn the permission on or off. Then quit that app and open it again.
+
+If a cloud drive cannot be read, a line in `bring` names the drive and the app that needs the permission, with a button that opens Files & Folders.
 
 ## Safety
 

@@ -1,5 +1,6 @@
 //! Works out "here" from the app that was in front, for launches by hotkey.
 
+use crate::recent::shown;
 use crate::settings::{Settings, expand};
 use std::ffi::{CStr, OsStr};
 use std::os::unix::ffi::OsStrExt;
@@ -113,6 +114,32 @@ fn current_dir(pid: i32) -> Option<PathBuf> {
     }
 }
 
+/// The app whose permissions apply: the one that `bring` was started from, such as Terminal,
+/// or `bring` itself when a shortcut started it. `None` if macOS does not say.
+pub fn permission_holder() -> Option<String> {
+    // Not in any header, so it may be missing one day.
+    // SAFETY: the function has had this signature since macOS 10.14, and only reads the number.
+    let holder = unsafe {
+        let function = libc::dlsym(libc::RTLD_DEFAULT, c"responsibility_get_pid_responsible_for_pid".as_ptr());
+        if function.is_null() {
+            return None;
+        }
+        let function: extern "C" fn(libc::pid_t) -> libc::pid_t = std::mem::transmute(function);
+        function(libc::getpid())
+    };
+    let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: at most the given size is written to `path`.
+    let length = unsafe { libc::proc_pidpath(holder, path.as_mut_ptr().cast(), path.len() as u32) };
+    path.truncate(usize::try_from(length).ok()?);
+    app_name(&String::from_utf8_lossy(&path))
+}
+
+/// `/Applications/Notes.app/Contents/MacOS/Notes` is Notes. A program outside an app has its own name.
+fn app_name(path: &str) -> Option<String> {
+    let app = path.split('/').find_map(|part| part.strip_suffix(".app"));
+    app.or(path.rsplit('/').next()).filter(|name| !name.is_empty()).map(shown)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -159,5 +186,14 @@ mod tests {
             let start = std::time::Instant::now();
             println!("{app}: {:?} in {:?}", folder(app, &Settings::default()), start.elapsed());
         }
+    }
+
+    #[test]
+    fn the_holder_of_the_permissions_has_a_name() {
+        let code = "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper";
+        assert_eq!(app_name(code).as_deref(), Some("Visual Studio Code"));
+        assert_eq!(app_name("/opt/homebrew/bin/bring").as_deref(), Some("bring"));
+        assert_eq!(app_name(""), None);
+        assert!(permission_holder().is_some());
     }
 }
