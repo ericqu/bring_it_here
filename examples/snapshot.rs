@@ -27,21 +27,24 @@ fn main() {
         gpui_kit::platform::current_headless_renderer,
     );
     cx.update(gpui_kit::init);
-    let here = root.path().join("client-a");
-    std::fs::create_dir(&here).unwrap();
-    std::fs::write(here.join("Invoice March.pdf"), "x").unwrap();
+    let here = root.path().join("Documents/Kitchen for Anna");
+    std::fs::create_dir_all(&here).unwrap();
+    std::fs::write(here.join("Kitchen quote.pdf"), "x").unwrap();
     let now = Clock::read().now;
+    let numbers = "Library/Mobile Documents/com~apple~Numbers/Documents";
     let files = [
-        ("Invoice March.pdf", 41_000), ("Screenshot 14.02.png", 328_000), ("contract-signed.pdf", 1_100_000),
-        ("photos", 0), ("budget.xlsx", 5_100_000), ("notes.md", 9_000), ("demo.mov", 14_100_000), ("logo.svg", 21_000),
-        ("archive.zip", 29_900_000), ("Tool.app", 0), ("readme.txt", 2_000),
+        ("Downloads", "Kitchen quote.pdf", 412_000), ("Desktop", "Kitchen sink.png", 328_000),
+        (numbers, "Kitchen budget.numbers", 189_000), ("Downloads", "Newsletter.pdf", 740_000),
+        ("Documents/Scans", "Floor plan kitchen.pdf", 1_100_000), ("Pictures", "Garden.jpg", 3_400_000),
+        ("Downloads", "Boarding pass.pdf", 96_000), ("Movies", "Birthday.mov", 214_100_000), ("Desktop", "Notes.txt", 2_000),
+        ("Documents", "Taxes", 0), ("Downloads", "archive.zip", 29_900_000),
     ];
     let items: Vec<_> = files
         .iter()
         .enumerate()
-        .map(|(ix, (name, size))| {
-            let path = root.path().join("Downloads").join(name);
-            let is_dir = ["photos", "Tool.app"].contains(name);
+        .map(|(ix, (folder, name, size))| {
+            let path = root.path().join(folder).join(name);
+            let is_dir = *name == "Taxes";
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             if is_dir { std::fs::create_dir(&path).unwrap() } else { std::fs::write(&path, "x").unwrap() }
             let ix = ix as i64;
@@ -68,7 +71,9 @@ fn main() {
         .unwrap();
     let mut steps: Vec<_> = std::env::args().skip(4).collect();
     if steps.is_empty() {
-        steps = ["down", "space", "down", "shift-down", "down", "down"].map(String::from).into();
+        // One project, whose files are in several folders and have its name in theirs.
+        steps = "kitchen".chars().map(String::from).collect();
+        steps.extend(["down", "space", "down", "space", "shift", "down", "space", "down", "space"].map(String::from));
     }
     for step in steps {
         cx.update_window(window.into(), |_, window, cx| {

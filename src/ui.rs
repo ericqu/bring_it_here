@@ -1,13 +1,14 @@
 //! The overlay: a search field, the recent items, and the tray of things to bring.
 
 use crate::plan::Verb;
-use crate::recent::{self, Item, tilde};
+use crate::recent::{self, Item, place, tilde};
 use crate::session::{Action, Outcome, Runner, Session, Zone, age_label, check_undo, size_label};
-use crate::settings::{Settings, Store, key_label, key_name};
+use crate::settings::{PRIVACY_SETTINGS, Settings, Store, key_label, key_name};
 use crate::settings_ui::{PanelEvent, SettingsPanel, font_family};
 use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::component::resizable::resize_handle;
-use gpui_kit::component::{ActiveTheme, Theme};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{ActiveTheme, Sizable as _, Theme};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -207,7 +208,7 @@ impl Overlay {
         self.panel = None;
         self.focus_search(window, cx);
         let finds = |settings: &Settings| {
-            (settings.recency, settings.days, settings.external_drives, settings.exclude.clone())
+            (settings.recency, settings.days, settings.all_files, settings.external_drives, settings.exclude.clone())
         };
         if finds(&self.session.settings) != finds(&self.listed_with) {
             self.session.set_items(Vec::new());
@@ -428,7 +429,7 @@ impl Overlay {
         let item = &self.session.items[self.session.visible[row]];
         let verb = self.session.verb_of(&item.path);
         let highlighted = row == self.session.highlighted && self.session.zone != Zone::Tray;
-        let mut details = tilde(item.path.parent().unwrap_or(Path::new("/")));
+        let mut details = place(item.path.parent().unwrap_or(Path::new("/")));
         if !item.is_dir {
             details = format!("{}  ·  {details}", size_label(item.size));
         }
@@ -655,6 +656,21 @@ impl Render for Overlay {
                     .text_xs()
                     .text_color(theme.warning)
                     .children(lines.into_iter().map(|line| div().truncate().child(line)))
+            }))
+            .children(self.session.refused_text().map(|text| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(theme.warning)
+                    .child(div().min_w_0().truncate().child(text))
+                    .child(
+                        Button::new("privacy-settings")
+                            .xsmall()
+                            .label("Open Privacy Settings")
+                            .on_click(|_, _, cx| cx.open_url(PRIVACY_SETTINGS)),
+                    )
             }))
             .child(match (self.session.progress(), self.session.confirmation()) {
                 (Some(text), _) => div().text_xs().truncate().child(text),

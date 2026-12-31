@@ -847,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "bring_it_here"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "gpui-kit",

@@ -2,9 +2,9 @@
 
 use crate::ops::Finished;
 use crate::plan::Verb;
-use crate::recent::{self, Item, Load, tilde};
+use crate::recent::{self, Item, Load, place, tilde};
 use crate::session::{Action, Outcome, Runner, Session, UndoCheck, Zone, age_label, check_undo, size_label};
-use crate::settings::{Store, key_label};
+use crate::settings::{PRIVACY_SETTINGS, Store, key_label};
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
 };
@@ -15,6 +15,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 use ratatui::Frame;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 use std::{io, thread};
@@ -108,7 +109,13 @@ impl Tui {
         self.load += 1;
         let (number, sender) = (self.load, self.sender.clone());
         let results = recent::load(&self.session.settings);
-        thread::spawn(move || results.into_iter().try_for_each(|load| sender.send(Message::Load(number, load))));
+        thread::spawn(move || {
+            for load in results {
+                if sender.send(Message::Load(number, load)).is_err() {
+                    break;
+                }
+            }
+        });
     }
 
     /// Refreshes the list, if it was loaded at all: it is not in tests.
@@ -168,6 +175,11 @@ impl Tui {
                 KeyCode::Char('c') if !is_running => return Some(Outcome::Cancelled),
                 KeyCode::Char('c') => return self.press("escape", key),
                 KeyCode::Char('o') if !is_running => return Some(Outcome::EditSettings),
+                KeyCode::Char('p') if self.session.refused_text().is_some() => {
+                    // Nothing changes if it fails, and the help says where to find them.
+                    let _ = Command::new("/usr/bin/open").arg(PRIVACY_SETTINGS).status();
+                    return None;
+                }
                 KeyCode::Char('z') => {
                     let action = self.session.undo();
                     return self.act(action, key);
@@ -276,6 +288,9 @@ impl Tui {
             notes.push(format!("Settings ignored, using the defaults (^O to fix): {}", problem.replace('\n', " ")));
         }
         notes.extend(self.session.message_lines());
+        if let Some(text) = self.session.refused_text() {
+            notes.extend([text, "  ^P opens the privacy settings.".into()]);
+        }
         let area = frame.area().inner(Margin::new(1, 0));
         let [header, search, body, messages, status] = Layout::vertical([
             Constraint::Length(1),
@@ -372,7 +387,7 @@ impl Tui {
         if !item.is_dir {
             frame.render_widget(Line::from(size_label(item.size)).right_aligned().dim(), size);
         }
-        let parent = tilde(item.path.parent().unwrap_or(Path::new("/")));
+        let parent = place(item.path.parent().unwrap_or(Path::new("/")));
         frame.render_widget(fit_path(&parent, folder.width).dim(), folder);
         let since = age_label(self.session.clock.now - item.date);
         frame.render_widget(Line::from(since).right_aligned().dim(), age);

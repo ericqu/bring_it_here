@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>bring: pull recent files to where you are</title>
-<meta name="description" content="Help for bring, a keyboard-first macOS tool that copies or moves recent files into the current folder.">
-<meta property="og:title" content="bring: pull recent files to where you are">
-<meta property="og:description" content="A keyboard-first macOS tool that copies or moves recent files into the current folder.">
+<title>bring: collect recent files into one folder</title>
+<meta name="description" content="Help for bring, a macOS tool that collects recent files from across your Mac into one folder.">
+<meta property="og:title" content="bring: collect recent files into one folder">
+<meta property="og:description" content="A macOS tool that copies or moves recent files from across your Mac into one folder.">
 <meta property="og:image" content="https://ericqu.github.io/bring_it_here/overlay.png">
 <meta property="og:url" content="https://ericqu.github.io/bring_it_here/">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23171717'/><path d='M16 6v14m-6-6 6 6 6-6M8 25h16' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/></svg>">
@@ -86,21 +86,23 @@ footer { margin-top: 3.5rem; padding-top: 1.25rem; border-top: 1px solid var(--l
 </nav>
 <main>
 <h1>bring</h1>
-<p class="lead">Copies or moves recent files into the folder you are in. For macOS, driven from the keyboard.</p>
+<p class="lead"><code>bring</code> collects recent files from across your Mac into one folder.</p>
+<p>Mac apps save files in different places. Browser downloads go to Downloads, screenshots to the Desktop, and documents to whichever folder you last used in each app. To send five of them by email or share them as one folder, you first have to find each one in Finder.</p>
+<p>With <code>bring</code>, you go to the folder that should receive them and pick the files from a single list, newest first. Each one is copied or moved there.</p>
 <p class="top"><a href="https://github.com/ericqu/bring_it_here">Source on GitHub</a> <a href="https://github.com/ericqu/bring_it_here/blob/main/CHANGELOG.md">Changelog</a> <a href="https://github.com/ericqu/bring_it_here/issues">Report a problem</a></p>
 <pre tabindex="0"><code>brew install ericqu/tap/bring
-cd ~/client-a
+cd ~/Documents/"Kitchen for Anna"
 bring</code></pre>
 <figure>
-<img src="overlay.png" width="1720" height="920" alt="The bring window. Recent files are listed on the left. Three chosen files are on the right, two marked Copy and one marked Move.">
-<figcaption>Recent files on the left, chosen files on the right. <code>Invoice March.pdf</code> already exists in the folder, so its copy gets a new name.</figcaption>
+<img src="overlay.png" width="1720" height="680" alt="The bring window with a search for kitchen. Four files from four folders are listed on the left. All four are chosen on the right, three marked Copy and one marked Move.">
+<figcaption>A search for <code>kitchen</code> finds four recent files in four folders. <code>Kitchen quote.pdf</code> already exists in the destination, so its copy gets a new name.</figcaption>
 </figure>
 
 <h2 id="install">Install</h2>
 <p>With <a href="https://brew.sh">Homebrew</a>:</p>
 <pre tabindex="0"><code>brew install ericqu/tap/bring</code></pre>
 <p>With <a href="https://rustup.rs">Rust</a> 1.91 or later and Apple's command line tools (<code>xcode-select --install</code>):</p>
-<pre tabindex="0"><code>cargo install --locked --git https://github.com/ericqu/bring_it_here --tag v0.1.0</code></pre>
+<pre tabindex="0"><code>cargo install --locked --git https://github.com/ericqu/bring_it_here --tag v0.1.1</code></pre>
 <p>Both build <code>bring</code> from source, which takes a few minutes. It is developed on Apple silicon with macOS 27 and tested on macOS 26. Older versions and Intel Macs are untested.</p>
 
 <h2 id="use">Use</h2>
@@ -112,7 +114,7 @@ bring --dry-run       <span class="n"># show the plan and change nothing</span>
 bring --undo          <span class="n"># undo the last operation</span>
 bring --forget        <span class="n"># drop the last operation from the undo history</span>
 bring --licenses      <span class="n"># list the software bring is built with</span></code></pre>
-<p>The list holds files and folders from your home folder and connected drives, newest first. It goes back 30 days by default. Items already in the current folder are left out.</p>
+<p>The list holds files and folders from your home folder, iCloud Drive and connected drives, newest first. It covers items added in the last 30 days, and <a href="#all-files">a setting lists all files</a>. Items already in the current folder are left out.</p>
 
 <h2 id="keys">Keys</h2>
 <p>Letters go to the search field. Press <kbd>↓</kbd> to enter the list.</p>
@@ -150,21 +152,21 @@ bring --licenses      <span class="n"># list the software bring is built with</s
 <h2 id="terminal">In the terminal</h2>
 <p><code>bring --tui</code> draws the same list in the terminal. Set <code>terminalInterface</code> to <code>true</code> to get it every time you start <code>bring</code> from a terminal.</p>
 <figure>
-<pre class="term" tabindex="0" aria-label="The terminal interface, with recent files on the left and three chosen files on the right"><span class="d">Bring to </span><span class="b">~/client-a</span>
-<span class="d">╭────────────────────────────────────────────────────────────────────────────────────────────╮</span>
-<span class="d">│</span> <span class="d">Search, or filter with type:pdf  &gt;10mb  added:today</span>                                        <span class="d">│</span>
-<span class="d">╰────────────────────────────────────────────────────────────────────────────────────────────╯</span>
-  <span class="c">Copy</span> Invoice March.pdf      <span class="d">   41 KB</span> <span class="d">~/Downloads</span>     <span class="d">just now</span> <span class="d">│</span> <span class="d">Bringing here (3)</span>
-  <span class="m">Move</span> Screenshot 14.02.png   <span class="d">  328 KB</span> <span class="d">~/Downloads</span>     <span class="d">  13 min</span> <span class="d">│</span> <span class="c">Copy</span> Invoice March.pdf
-  <span class="c">Copy</span> contract-signed.pdf    <span class="d">  1.1 MB</span> <span class="d">~/Downloads</span>     <span class="d">     1 h</span> <span class="d">│</span> <span class="y">     as Invoice March 2.pdf</span>
-<span class="r">›</span><span class="r">      </span><span class="r">photos/</span><span class="r">                         </span><span class="r">~/Downloads</span><span class="r">     </span><span class="r">     3 h</span> <span class="d">│</span> <span class="m">Move</span> Screenshot 14.02.png
-       budget.xlsx            <span class="d">  5.1 MB</span> <span class="d">~/Downloads</span>     <span class="d">     8 h</span> <span class="d">│</span> <span class="c">Copy</span> contract-signed.pdf
-       notes.md               <span class="d">    9 KB</span> <span class="d">~/Downloads</span>     <span class="d">    18 h</span> <span class="d">│</span>
-       demo.mov               <span class="d"> 14.1 MB</span> <span class="d">~/Downloads</span>     <span class="d">     1 d</span> <span class="d">│</span>
-       logo.svg               <span class="d">   21 KB</span> <span class="d">~/Downloads</span>     <span class="d">     2 d</span> <span class="d">│</span>
-       archive.zip            <span class="d"> 29.9 MB</span> <span class="d">~/Downloads</span>     <span class="d">     3 d</span> <span class="d">│</span>
-                                                                <span class="d">│</span>
-<span class="d">Space choose   ^T Copy/Move   → tray   Enter bring   Esc close                                </span></pre>
+<pre class="term" tabindex="0" aria-label="The terminal interface, with recent files on the left and four chosen files on the right"><span class="d">Bring</span> <span class="d">to</span> <span class="b">~/Documents/Kitchen</span> <span class="b">for</span> <span class="b">Anna</span>
+<span class="d">╭──────────────────────────────────────────────────────────────────────────────────────────╮</span>
+<span class="d">│</span> <span class="d">Search,</span> <span class="d">or</span> <span class="d">filter</span> <span class="d">with</span> <span class="d">type:pdf</span>  <span class="d">&gt;10mb</span>  <span class="d">added:today</span>                                      <span class="d">│</span>
+<span class="d">╰──────────────────────────────────────────────────────────────────────────────────────────╯</span>
+  <span class="c">Copy</span> Kitchen quote.pdf        <span class="d">412</span> <span class="d">KB</span> <span class="d">~/Downloads</span>    <span class="d">just</span> <span class="d">now</span> <span class="d">│</span> <span class="d">Bringing</span> <span class="d">here</span> <span class="d">(4)</span>
+  <span class="m">Move</span> Kitchen sink.png         <span class="d">328</span> <span class="d">KB</span> <span class="d">~/Desktop</span>        <span class="d">13</span> <span class="d">min</span> <span class="d">│</span> <span class="c">Copy</span> Kitchen quote.pdf
+  <span class="c">Copy</span> Kitchen budget.numbers   <span class="d">189</span> <span class="d">KB</span> <span class="d">…Drive/Numbers</span>      <span class="d">1</span> <span class="d">h</span> <span class="d">│</span>      <span class="y">as</span> <span class="y">Kitchen</span> <span class="y">quote</span> <span class="y">2.p…</span>
+       Newsletter.pdf           <span class="d">740</span> <span class="d">KB</span> <span class="d">~/Downloads</span>         <span class="d">3</span> <span class="d">h</span> <span class="d">│</span> <span class="m">Move</span> Kitchen sink.png
+<span class="r">› Copy Floor plan kitchen.pdf   1.1 MB …cuments/Scans      8 h</span> <span class="d">│</span> <span class="c">Copy</span> Kitchen budget.numbe…
+       Garden.jpg               <span class="d">3.4</span> <span class="d">MB</span> <span class="d">~/Pictures</span>         <span class="d">18</span> <span class="d">h</span> <span class="d">│</span> <span class="c">Copy</span> Floor plan kitchen.p…
+       Boarding pass.pdf         <span class="d">96</span> <span class="d">KB</span> <span class="d">~/Downloads</span>         <span class="d">1</span> <span class="d">d</span> <span class="d">│</span>
+       Birthday.mov           <span class="d">214.1</span> <span class="d">MB</span> <span class="d">~/Movies</span>            <span class="d">2</span> <span class="d">d</span> <span class="d">│</span>
+       Notes.txt                  <span class="d">2</span> <span class="d">KB</span> <span class="d">~/Desktop</span>           <span class="d">3</span> <span class="d">d</span> <span class="d">│</span>
+                                                               <span class="d">│</span>
+<span class="d">Space</span> <span class="d">choose</span>   <span class="d">^T</span> <span class="d">Copy/Move</span>   <span class="d">→</span> <span class="d">tray</span>   <span class="d">Enter</span> <span class="d">bring</span>   <span class="d">Esc</span> <span class="d">close</span></pre>
 </figure>
 <p>These keys differ from the window:</p>
 <div class="scroll" tabindex="0">
@@ -195,18 +197,28 @@ bring --licenses      <span class="n"># list the software bring is built with</s
 <li>Create a shortcut with one <strong>Run Shell Script</strong> action. Use the path from step 1:
 <pre tabindex="0"><code>/opt/homebrew/bin/bring --front-app &gt;/dev/null 2&gt;&amp;1 &amp;</code></pre></li>
 <li>In the shortcut's details, choose <strong>Add Keyboard Shortcut</strong> and press the keys you want.</li>
+<li>Open a Finder window and press the keys. Allow <code>bring</code> to control Finder, then to access iCloud Drive and the other places macOS asks about. <a href="#permissions">These permissions</a> are separate from those of your terminal.</li>
 </ol>
-<p>macOS asks for permission the first time <code>bring</code> requests a folder from Finder or Terminal. In VS Code and other editors, type <code>bring</code> in the built-in terminal.</p>
+<p>In VS Code and other editors, type <code>bring</code> in the built-in terminal.</p>
 
 <h2 id="permissions">Permissions</h2>
-<p>macOS asks for these the first time they are needed. They belong to the app that starts <code>bring</code>, such as Terminal or Shortcuts, and are in <strong>System Settings → Privacy &amp; Security</strong>.</p>
+<p>macOS asks for these the first time they are needed. They belong to the app that starts <code>bring</code>, such as Terminal or Visual Studio Code, and each app needs its own permission. When a keyboard shortcut starts <code>bring</code>, they belong to <code>bring</code> itself.</p>
 <div class="scroll" tabindex="0">
 <table>
-<tr><th>Permission</th><th>Needed for</th></tr>
-<tr><td>Files &amp; Folders</td><td>Files in Desktop, Documents and Downloads, and on external and network drives</td></tr>
-<tr><td>Automation</td><td><code>bring --front-app</code>, to ask Finder or Terminal for its folder</td></tr>
+<tr><th>Permission</th><th>Why <code>bring</code> needs it</th></tr>
+<tr><td>Files &amp; Folders</td><td>To list your files in Desktop, Documents and Downloads, in iCloud Drive and other cloud drives, and on external and network drives, and to copy or move the ones you choose</td></tr>
+<tr><td>Automation</td><td>To ask Finder or Terminal for its folder, with <code>bring --front-app</code>. This gives no access to your files in cloud drives</td></tr>
 </table>
 </div>
+<p>To give or remove a permission later:</p>
+<ol>
+<li>Open <strong>System Settings → Privacy &amp; Security → Files &amp; Folders</strong>. <a href="x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders">This link</a> goes there, and so does <strong>Open Privacy Settings</strong> in the search settings of <code>bring</code>.</li>
+<li>Find the app that starts <code>bring</code>, or <code>bring</code> if you use a keyboard shortcut, and turn the folder or drive on or off.</li>
+<li>Quit that app and open it again.</li>
+</ol>
+<p>macOS asks once and remembers the answer. It may ask again after an update of <code>bring</code>.</p>
+<p>Automation has its own page, <strong>Privacy &amp; Security → Automation</strong>. Finder and Terminal are listed there, below the app that asks for their folder.</p>
+<p>Without access to a cloud drive, <code>bring</code> works as usual, leaves out the files stored there, and shows a line that says so. To hide the line, add the drive to <code>search.exclude</code>: <code>~/Library/Mobile Documents</code> is iCloud Drive.</p>
 
 <h2 id="settings">Settings</h2>
 <p>Press <kbd>⌘,</kbd> in the window, or edit <code>~/.config/bring_it_here/settings.jsonc</code>. The file is created at the first change, with a schema that gives completion in VS Code. A deleted line goes back to its default.</p>
@@ -220,8 +232,9 @@ bring --licenses      <span class="n"># list the software bring is built with</s
 <tr><td><code>browserFolder</code></td><td><code>"~/Downloads"</code></td><td>The destination when the shortcut is pressed in a web browser</td></tr>
 <tr><td><code>terminalInterface</code></td><td><code>false</code></td><td>Stay in the terminal when started from one</td></tr>
 <tr><td><code>search.days</code></td><td><code>30</code></td><td>How many days back to look</td></tr>
+<tr><td><code>search.allFiles</code></td><td><code>false</code></td><td>List every file, whatever its age, and ignore <code>search.days</code>. <a href="#all-files">What it costs</a></td></tr>
 <tr><td><code>search.externalDrives</code></td><td><code>true</code></td><td>Also look on connected drives</td></tr>
-<tr><td><code>search.exclude</code></td><td><code>["~/Library", "node_modules", "target"]</code></td><td>A path, or a folder name to leave out everywhere</td></tr>
+<tr><td><code>search.exclude</code></td><td><code>["~/Library", "node_modules", "target"]</code></td><td>A path, or a folder name to leave out everywhere. <code>~/Library</code> keeps the cloud drives stored there. To leave those out too, add <code>~/Library/Mobile Documents</code> (iCloud Drive) or <code>~/Library/CloudStorage</code> (the others)</td></tr>
 <tr><td><code>fontFamily</code></td><td><code>"system"</code></td><td>Any installed font</td></tr>
 <tr><td><code>fontSize</code></td><td><code>13</code></td><td>From 10 to 20</td></tr>
 <tr><td><code>keybindings</code></td><td><code>{"choose": "space", "toggleVerb": "shift"}</code></td><td>A character, <code>"space"</code>, <code>"delete"</code>, or a modifier tapped alone: <code>"shift"</code>, <code>"option"</code>, <code>"ctrl"</code>, <code>"cmd"</code></td></tr>
@@ -239,18 +252,31 @@ bring --licenses      <span class="n"># list the software bring is built with</s
 </ul>
 <p>FAT and exFAT drives have one gap: a file that appears under the same name during the final rename can be overwritten.</p>
 
+<h3 id="all-files">List all files</h3>
+<p>Turn on <strong>All Files</strong> in the search settings, or set <code>search.allFiles</code> to <code>true</code>. The newest files appear as fast as before and typing stays instant. The complete list takes about three times as long, each time <code>bring</code> opens.</p>
+<div class="scroll" tabindex="0">
+<table>
+<tr><th>Measured on an M4 Pro</th><th>Last 30 days</th><th>All files</th></tr>
+<tr><td>Files in the list</td><td>6,300</td><td>101,400</td></tr>
+<tr><td>Newest files appear</td><td>2 s</td><td>2 s</td></tr>
+<tr><td>List is complete</td><td>5 s</td><td>15 s</td></tr>
+</table>
+</div>
+
 <h2 id="problems">Problems</h2>
 <h3>A file is missing from the list</h3>
 <p><code>bring</code> finds files with Spotlight. Check these causes:</p>
 <ul>
-<li>The file is older than <code>search.days</code>, hidden, or inside a folder listed in <code>search.exclude</code>.</li>
-<li>It is already in the destination folder.</li>
+<li>The file was added before the period in <code>search.days</code>. <a href="#all-files">List all files</a> to find it.</li>
+<li>It is hidden, or inside a folder listed in <code>search.exclude</code>.</li>
+<li>It is in iCloud Drive or another cloud drive that the app starting <code>bring</code> may not read. <a href="#permissions">Give it permission</a>.</li>
+<li>It is already in the destination folder. The list says so when nothing else matches.</li>
 <li>Its drive has no Spotlight index. <code>mdutil -s /Volumes/Name</code> tells you, and <code>sudo mdutil -i on /Volumes/Name</code> creates one.</li>
 </ul>
 <h3>Recent files cannot be found</h3>
 <p>Spotlight is off for the startup disk. Turn it on with <code>sudo mdutil -i on /</code>. The first index can take hours.</p>
 <h3><code>Operation not permitted</code></h3>
-<p>macOS refused access to a folder or drive. Open <strong>System Settings → Privacy &amp; Security → Files &amp; Folders</strong>, turn on the folder for the app that starts <code>bring</code>, then start <code>bring</code> again.</p>
+<p>macOS refused access to a folder or drive. Open <strong>System Settings → Privacy &amp; Security → Files &amp; Folders</strong>, turn on the folder for the app that starts <code>bring</code>, or for <code>bring</code> if you use a keyboard shortcut, then start <code>bring</code> again.</p>
 <h3>The keyboard shortcut asks for a folder every time</h3>
 <p>Open <strong>System Settings → Privacy &amp; Security → Automation</strong> and turn on Finder and Terminal for Shortcuts or bring, whichever is listed. Apps other than Finder, Terminal and web browsers always open the folder picker.</p>
 <h3><code>bring: command not found</code></h3>

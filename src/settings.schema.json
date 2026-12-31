@@ -12,8 +12,9 @@
     "browserFolder": { "type": "string", "default": "~/Downloads", "description": "Where to bring items when the hotkey is pressed in a web browser." },
     "terminalInterface": { "type": "boolean", "default": false, "description": "Stay in the terminal when launched from one, instead of opening the window." },
     "search.days": { "type": "integer", "minimum": 1, "maximum": 3650, "default": 30, "description": "How many days back to look." },
+    "search.allFiles": { "type": "boolean", "default": false, "description": "List every file, whatever its age, and ignore search.days. The newest still appear first, but the complete list takes about three times as long." },
     "search.externalDrives": { "type": "boolean", "default": true, "description": "Also look on connected external drives." },
-    "search.exclude": { "type": "array", "items": { "type": "string" }, "default": ["~/Library", "node_modules", "target"], "description": "Folders to leave out: a path, or a name to leave out everywhere." },
+    "search.exclude": { "type": "array", "items": { "type": "string" }, "default": ["~/Library", "node_modules", "target"], "description": "Folders to leave out: a path, or a name to leave out everywhere. \"~/Library\" keeps the cloud drives stored there: \"~/Library/Mobile Documents\" is iCloud Drive, \"~/Library/CloudStorage\" the others." },
     "fontFamily": { "type": "string", "default": "system", "description": "An installed font family, or \"system\" for SF Pro." },
     "fontSize": { "type": "number", "minimum": 10, "maximum": 20, "default": 13, "description": "The size of file names. The rest of the text follows." },
     "keybindings": {

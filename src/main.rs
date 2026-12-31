@@ -11,7 +11,7 @@ use std::io::{IsTerminal, Write, stdin, stdout};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-/// Pull recent files and folders to where you are.
+/// Collect recent files from across your Mac into one folder.
 #[derive(Parser)]
 #[command(name = "bring", version, after_help = concat!("Help: ", env!("CARGO_PKG_HOMEPAGE")))]
 struct Args {

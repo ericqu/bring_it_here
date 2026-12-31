@@ -177,5 +177,58 @@ fn a_failed_search_keeps_the_list_and_says_so() {
     let found = Found { drive_problems: vec!["USB has no Spotlight index.".into()], ..Found::default() };
     world.session.take_load(Load::All(found));
     assert!(world.session.message_lines().is_empty());
-    assert_eq!(world.session.empty_text().unwrap(), "Nothing matches. USB has no Spotlight index.");
+    assert!(world.session.empty_text().unwrap().ends_with("USB has no Spotlight index."));
+}
+
+#[test]
+fn a_missing_permission_is_explained() {
+    let mut world = World::new(&["a.txt"]);
+    world.session.loading = true;
+    assert!(!world.session.take_load(Load::Asking));
+    assert!(world.session.message_lines()[0].starts_with("If macOS asks"));
+    let refused = || Found { refused_drives: vec!["iCloud Drive".into()], ..Found::default() };
+    world.session.take_load(Load::All(refused()));
+    assert!(world.session.message_lines().is_empty());
+    let text = "iCloud Drive is not listed: macOS does not allow the app that started bring to read it.";
+    assert_eq!(world.session.refused_text().unwrap(), text);
+    world.session.take_load(Load::All(Found { permission_holder: Some("Terminal".into()), ..refused() }));
+    assert!(world.session.refused_text().unwrap().contains("allow Terminal to read it"));
+    world.session.take_load(Load::All(Found::default()));
+    assert_eq!(world.session.refused_text(), None);
+}
+
+#[test]
+fn a_match_that_is_already_here_is_mentioned() {
+    let mut world = World::new(&["a.txt"]);
+    let there = world.session.items.clone();
+    let here = |name: &str| Item { path: world.path("here").join(name), name: name.into(), ..there[0].clone() };
+    let items = [here("green 1.jpg"), here("green 2.jpg")].into_iter().chain(there.clone()).collect();
+    world.session.take_load(Load::Part(items));
+    world.session.take_load(Load::Part(Vec::new()));
+    assert_eq!(world.session.items.len(), 1);
+    world.session.loading = false;
+    world.session.search("green");
+    assert!(world.session.empty_text().unwrap().contains("\n2 recent items that match are already in this folder.\n"));
+    world.session.search("green 1");
+    assert!(world.session.empty_text().unwrap().contains("\ngreen 1.jpg is already in this folder.\n"));
+    world.session.search("zzz");
+    assert!(!world.session.empty_text().unwrap().contains("already"));
+}
+
+#[test]
+fn an_empty_list_says_which_files_it_covers() {
+    let mut world = World::new(&["a.txt"]);
+    world.session.loading = false;
+    assert_eq!(world.session.empty_text(), None);
+    world.session.search("zzz");
+    for (recency, days, start) in [
+        (Recency::DateAdded, 30, "Nothing matches.\nOnly files added in the last 30 days are listed."),
+        (Recency::DateModified, 7, "Nothing matches.\nOnly files modified in the last 7 days are listed."),
+        (Recency::DateCreated, 1, "Nothing matches.\nOnly files created in the last day are listed."),
+    ] {
+        (world.session.settings.recency, world.session.settings.days) = (recency, days);
+        assert!(world.session.empty_text().unwrap().starts_with(start));
+    }
+    world.session.settings.all_files = true;
+    assert_eq!(world.session.empty_text().unwrap(), "Nothing matches.");
 }
